@@ -3,12 +3,57 @@ import { useLocation } from "react-router-dom";
 import axios from "axios";
 import { useSelector } from "react-redux";
 import * as XLSX from "xlsx";
+import { getActivePlantInfo } from "../config/plantEquipmentMaster";
 import "./trend.css";
+
+const formatEntryYMD = (entryFor, checkedAt) => {
+  if (entryFor) {
+    const str = String(entryFor).trim();
+    const ymdMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (ymdMatch) {
+      return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, "0")}-${ymdMatch[3].padStart(2, "0")}`;
+    }
+    const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmyMatch) {
+      return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, "0")}-${dmyMatch[1].padStart(2, "0")}`;
+    }
+  }
+  if (checkedAt) {
+    const dt = new Date(checkedAt);
+    if (!isNaN(dt.getTime())) {
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    }
+  }
+  return "--";
+};
+
+const formatMeasurementValue = (item) => {
+  if (item.value !== undefined && item.value !== null && String(item.value).trim() !== "") {
+    return item.value;
+  }
+  if (Array.isArray(item.m_spec) && item.m_spec.length > 0) {
+    const vals = item.m_spec
+      .map((s) => (s.m_value !== undefined && s.m_value !== null && s.m_value !== "" ? `${s.m_lable ? s.m_lable + ": " : ""}${s.m_value}${s.m_unit ? " " + s.m_unit : ""}` : ""))
+      .filter(Boolean);
+    if (vals.length > 0) return vals.join(", ");
+  }
+  return "-";
+};
 
 const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const location = useLocation();
   const auth = useSelector((state) => state.auth);
+  const filters = useSelector((state) => state.filters);
   const role = auth.user ? auth.user.role : 0;
+
+  const { isUtilityOrFacility } = getActivePlantInfo();
+  const effectiveLine = isUtilityOrFacility
+    ? (filters.mainLine ?? (filters.line && filters.line !== filters.processNo ? filters.line : null))
+    : filters.line;
+  const selectedDateStr =
+    filters.y && filters.m && filters.dt
+      ? `${filters.y}-${String(filters.m).padStart(2, "0")}-${String(filters.dt).padStart(2, "0")}`
+      : "";
 
   const [rawList, setRawList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -18,19 +63,58 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [resultFilter, setResultFilter] = useState("ALL"); // ALL, OK, NG
   const [verificationFilter, setVerificationFilter] = useState("ALL"); // ALL, VERIFIED, UNVERIFIED
+  const [dateScope, setDateScope] = useState("ALL"); // ALL | SELECTED (global mode only)
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
-  // Fetch data - safe, runs only on mount or when checkItem / byData changes
+  const historyQueryStr = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set("byData", byData);
+    params.set("limit", "500");
+
+    if (byData === "yes") {
+      if (filters.pS) params.set("pS", filters.pS);
+      if (effectiveLine) params.set("line", effectiveLine);
+      if (filters.rS) params.set("rS", filters.rS);
+      if (filters.group) params.set("group", filters.group);
+      if (filters.processNo) params.set("processNo", filters.processNo);
+      if (filters.cardNo) params.set("cardNo", filters.cardNo);
+      if (dateScope === "SELECTED" && selectedDateStr) {
+        params.set("date", selectedDateStr);
+      }
+    } else if (checkItem && checkItem !== "undefined" && checkItem !== "null") {
+      params.set("checkItem", checkItem);
+    }
+    return params.toString();
+  }, [
+    byData,
+    checkItem,
+    filters.pS,
+    effectiveLine,
+    filters.rS,
+    filters.group,
+    filters.processNo,
+    filters.cardNo,
+    dateScope,
+    selectedDateStr,
+  ]);
+
+  // Fetch data - safe, never queries DB with empty checkItem when byData !== "yes"
   useEffect(() => {
+    if (byData !== "yes" && (!checkItem || checkItem === "undefined" || checkItem === "null")) {
+      setRawList([]);
+      setLoading(false);
+      setError(null);
+      return undefined;
+    }
+
     let isMounted = true;
     setLoading(true);
     setError(null);
 
-    const safeCheckItem = checkItem && checkItem !== "undefined" ? checkItem : "";
-    const url = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/dailyStatus/dailyStatusByCheckItem?checkItem=${safeCheckItem}&byData=${byData}&limit=200`;
+    const url = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/dailyStatus/dailyStatusByCheckItem?${historyQueryStr}`;
 
     axios
       .get(url)
@@ -56,7 +140,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
     return () => {
       isMounted = false;
     };
-  }, [checkItem, byData, location.key]);
+  }, [checkItem, byData, historyQueryStr, location.key]);
 
   // Toggle Verification (TL/GL)
   const verifyToggle = (targetRole, currentStatus, id) => {
@@ -181,13 +265,19 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
         const q = searchTerm.toLowerCase();
         const checkedBy = String(item.checkedBy || "").toLowerCase();
         const remarks = String(item.remarks || "").toLowerCase();
-        const value = String(item.value || "").toLowerCase();
-        const entryDate = String(item.checkedAt ? item.checkedAt.split("T")[0] : "").toLowerCase();
+        const value = String(formatMeasurementValue(item)).toLowerCase();
+        const entryDate = formatEntryYMD(item.entryFor, item.checkedAt).toLowerCase();
+        const lineName = String(item.checkItemInfo?.line || "").toLowerCase();
+        const procNo = String(item.checkItemInfo?.processNo || "").toLowerCase();
+        const workDetail = String(item.checkItemInfo?.workDetail || "").toLowerCase();
         if (
           !checkedBy.includes(q) &&
           !remarks.includes(q) &&
           !value.includes(q) &&
-          !entryDate.includes(q)
+          !entryDate.includes(q) &&
+          !lineName.includes(q) &&
+          !procNo.includes(q) &&
+          !workDetail.includes(q)
         ) {
           return false;
         }
@@ -231,23 +321,34 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
       return;
     }
 
-    const data = filteredList.map((item, index) => ({
-      "S.No": index + 1,
-      "Entry Date": item.checkedAt ? item.checkedAt.split("T")[0] : "--",
-      "Result": item.result || "--",
-      "Value": item.value || "--",
-      "Remarks": item.remarks || "--",
-      "Checked By": item.checkedBy || "--",
-      "Checked At": item.checkedAt
-        ? new Date(item.checkedAt).toLocaleTimeString([], {
+    const data = filteredList.map((item, index) => {
+      const row = {
+        "S.No": index + 1,
+        "Entry Date": formatEntryYMD(item.entryFor, item.checkedAt),
+      };
+      if (byData === "yes") {
+        row["Area / Line"] = item.checkItemInfo?.line || "--";
+        row["Sub Area / OP No"] = item.checkItemInfo?.processNo || "--";
+        row["Work Detail"] = item.checkItemInfo?.workDetail || "--";
+      }
+      row["Result"] = item.result || "--";
+      row["Value"] = formatMeasurementValue(item);
+      row["Remarks"] = item.remarks || "--";
+      row["Checked By"] = item.checkedBy || "--";
+      row["Checked At"] = item.checkedAt
+        ? new Date(item.checkedAt).toLocaleString([], {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
             hour: "2-digit",
             minute: "2-digit",
             second: "2-digit",
           })
-        : "--",
-      "TL Verified": item.tl ? "Verified" : "Not Verified",
-      "GL Verified": item.gl ? "Verified" : "Not Verified",
-    }));
+        : "--";
+      row["TL Verified"] = item.tl ? "Verified" : "Not Verified";
+      row["GL Verified"] = item.gl ? "Verified" : "Not Verified";
+      return row;
+    });
 
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
@@ -356,6 +457,39 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
           </button>
         </div>
 
+        {/* Date Scope Toggle on Global Judgement History */}
+        {byData === "yes" && (
+          <div className="d-flex align-items-center gap-1 bg-white p-1 rounded-pill border shadow-sm">
+            <button
+              type="button"
+              className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all ${
+                dateScope === "ALL"
+                  ? "btn-primary text-white shadow-sm"
+                  : "btn-light text-secondary border-0"
+              }`}
+              style={{ fontSize: "11px" }}
+              onClick={() => setDateScope("ALL")}
+            >
+              All Dates
+            </button>
+            {selectedDateStr && (
+              <button
+                type="button"
+                className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all ${
+                  dateScope === "SELECTED"
+                    ? "btn-primary text-white shadow-sm"
+                    : "btn-light text-secondary border-0"
+                }`}
+                style={{ fontSize: "11px" }}
+                onClick={() => setDateScope("SELECTED")}
+                title={`Filter logs strictly to ${selectedDateStr}`}
+              >
+                Date: {selectedDateStr}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Page Size Selector */}
         <div className="d-flex align-items-center gap-2 ms-auto">
           <span className="text-muted small">Show:</span>
@@ -394,11 +528,18 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
           >
             <tr>
               <th scope="col" style={{ minWidth: "105px" }}>Entry Date</th>
+              {byData === "yes" && (
+                <>
+                  <th scope="col" style={{ minWidth: "140px" }}>Area / Line</th>
+                  <th scope="col" style={{ minWidth: "140px" }}>Sub Area / OP No</th>
+                  <th scope="col" style={{ minWidth: "180px" }}>Work Detail</th>
+                </>
+              )}
               <th scope="col" style={{ width: "95px", textAlign: "center" }}>Result</th>
               <th scope="col" style={{ width: "80px", textAlign: "center" }}>Value</th>
               <th scope="col" style={{ minWidth: "220px" }}>Remarks</th>
               <th scope="col" style={{ minWidth: "130px" }}>Checked By</th>
-              <th scope="col" style={{ minWidth: "110px" }}>Checked At</th>
+              <th scope="col" style={{ minWidth: "145px" }}>Checked At</th>
               <th scope="col" style={{ width: "130px", textAlign: "center" }}>Team Lead</th>
               <th scope="col" style={{ width: "130px", textAlign: "center" }}>Group Lead</th>
             </tr>
@@ -406,23 +547,26 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="8" className="text-center py-5 text-muted">
+                <td colSpan={byData === "yes" ? 11 : 8} className="text-center py-5 text-muted">
                   <div className="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
                   Loading judgement history records...
                 </td>
               </tr>
             ) : error ? (
               <tr>
-                <td colSpan="8" className="text-center py-5 text-danger">
+                <td colSpan={byData === "yes" ? 11 : 8} className="text-center py-5 text-danger">
                   <i className="bi bi-exclamation-triangle-fill fs-3 d-block mb-2"></i>
                   {error}
                 </td>
               </tr>
             ) : currentItems.length > 0 ? (
               currentItems.map((item, index) => {
-                const entryDate = item.checkedAt ? item.checkedAt.split("T")[0] : "--";
+                const entryDate = formatEntryYMD(item.entryFor, item.checkedAt);
                 const checkedTime = item.checkedAt
-                  ? new Date(item.checkedAt).toLocaleTimeString([], {
+                  ? new Date(item.checkedAt).toLocaleString([], {
+                      year: "numeric",
+                      month: "2-digit",
+                      day: "2-digit",
                       hour: "2-digit",
                       minute: "2-digit",
                       second: "2-digit",
@@ -434,11 +578,24 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                     <td className="font-monospace text-secondary" style={{ fontSize: "12px", whiteSpace: "nowrap" }}>
                       {entryDate}
                     </td>
+                    {byData === "yes" && (
+                      <>
+                        <td className="text-dark fw-medium" style={{ fontSize: "12px" }}>
+                          {item.checkItemInfo?.line || "--"}
+                        </td>
+                        <td className="text-secondary" style={{ fontSize: "12px" }}>
+                          {item.checkItemInfo?.processNo || "--"}
+                        </td>
+                        <td style={{ fontSize: "12px", maxWidth: "220px", wordBreak: "break-word" }}>
+                          {item.checkItemInfo?.workDetail || "--"}
+                        </td>
+                      </>
+                    )}
                     <td style={{ textAlign: "center" }}>
                       {renderResultBadge(item.result)}
                     </td>
                     <td className="text-muted" style={{ textAlign: "center", fontSize: "12px" }}>
-                      {item.value || "-"}
+                      {formatMeasurementValue(item)}
                     </td>
                     <td style={{ fontSize: "12px", maxWidth: "280px", wordBreak: "break-word" }}>
                       {item.remarks || "--"}
@@ -460,7 +617,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
               })
             ) : (
               <tr>
-                <td colSpan="8" className="text-center py-5">
+                <td colSpan={byData === "yes" ? 11 : 8} className="text-center py-5">
                   <div className="py-4">
                     <div
                       className="d-inline-flex align-items-center justify-content-center bg-light text-secondary rounded-circle mb-3"
@@ -470,8 +627,10 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                     </div>
                     <h6 className="fw-bold text-dark mb-1">No Judgement Records</h6>
                     <p className="text-muted small mb-0">
-                      {searchTerm || resultFilter !== "ALL"
+                      {searchTerm || resultFilter !== "ALL" || dateScope === "SELECTED"
                         ? "No records match the current search or filter criteria."
+                        : byData === "yes"
+                        ? "No judgement records found for the selected filters."
                         : "No history found for this check item."}
                     </p>
                   </div>
