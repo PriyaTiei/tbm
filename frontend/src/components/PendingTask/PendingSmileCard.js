@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useMemo, Fragment } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";  
-import PendingSmileCardDetails from "./PendingSmileCardDetails";  
+import PendingSmileCardDetails from "./PendingSmileCardDetails";
+import SmileCardModify from "../SmileCardModify";
 import { setCheckedBy } from "../../redux/checkedBy";
 import axios from "axios"; 
 
@@ -46,6 +47,8 @@ export default function PendingSmileCard() {
   const initialPage = (!isNaN(urlPage) && urlPage > 0) ? urlPage : 1;
   const [page, setPage] = useState(initialPage);
   const [list, setList] = useState();
+  const [modify, setModify] = useState(false);
+  const [image, setImage] = useState(null);
   const [completedIds, setCompletedIds] = useState({});
   const dispatch = useDispatch();
   const auth = useSelector((state) => state.auth);
@@ -107,11 +110,12 @@ export default function PendingSmileCard() {
 
   useEffect(() => {
     getMachineById();
-  }, [page, processData, location.key]);
+  }, [page, modify, processData, location.key]);
 
   const changePage = () => {
     if (page < counts) {
       const nextPage = page + 1;
+      setModify(false);
       setPage(nextPage);
       const newParams = new URLSearchParams(location.search);
       newParams.set("page", String(nextPage));
@@ -126,6 +130,7 @@ export default function PendingSmileCard() {
   const changePageMinus = () => {
     if (page > 1) {
       const prevPage = page - 1;
+      setModify(false);
       setPage(prevPage);
       const newParams = new URLSearchParams(location.search);
       newParams.set("page", String(prevPage));
@@ -135,6 +140,10 @@ export default function PendingSmileCard() {
         `${location.pathname}?${newParams.toString()}`
       );
     }
+  };
+
+  const modifyHandler = () => {
+    setModify((prev) => !prev);
   };
 
   const counts = processData.length; 
@@ -202,6 +211,15 @@ export default function PendingSmileCard() {
             Saved ({completedIds[activeEntryKey]})
           </span>
         )}
+        {level >= 20 && list && (
+          <button className="btn btn-warning mx-2" onClick={modifyHandler}>
+            <i
+              className="bi bi-pencil"
+              style={{ fontSize: "1rem", color: "dark" }}
+            ></i>
+            {modify ? " Back" : " Modify"}
+          </button>
+        )}
         {level >= 10 && (
             <input
               type="text"
@@ -213,7 +231,9 @@ export default function PendingSmileCard() {
           )}
 
       </div>
-      {list ? (
+      {modify && list ? (
+        <SmileCardModify key={list._id} list={list} image={image} setImage={setImage} />
+      ) : list ? (
         <PendingSmileCardDetails
           key={`${list._id}_${activeEntryDate}_${idIndex}`}
           list={list}
