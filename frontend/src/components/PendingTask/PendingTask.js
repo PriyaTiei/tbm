@@ -865,6 +865,35 @@ const formatDDMMYY = (ymd) => {
   return `${dd.padStart(2, "0")}/${mm.padStart(2, "0")}/${yyyy.slice(-2)}`;
 };
 
+const formatDisplayYMD = (ymd) => {
+  if (!ymd) return "";
+  const parts = String(ymd).split("-");
+  if (parts.length !== 3) return String(ymd);
+  const [yyyy, mm, dd] = parts;
+  return `${dd.padStart(2, "0")}/${mm.padStart(2, "0")}/${yyyy}`;
+};
+
+const resolvePendingExportDateLabel = ({
+  dateStr = "",
+  fromDateStr = "",
+  toDateStr = "",
+  currentDate = "",
+} = {}) => {
+  const selectedTopDate = dateStr || currentDate || formatLocalYMD(new Date());
+  if (fromDateStr && toDateStr) {
+    return fromDateStr === toDateStr
+      ? formatDisplayYMD(fromDateStr)
+      : `${formatDisplayYMD(fromDateStr)} to ${formatDisplayYMD(toDateStr)}`;
+  }
+  if (fromDateStr) {
+    return `From ${formatDisplayYMD(fromDateStr)} to ${formatDisplayYMD(selectedTopDate)}`;
+  }
+  if (toDateStr) {
+    return `Up to ${formatDisplayYMD(toDateStr)}`;
+  }
+  return formatDisplayYMD(selectedTopDate);
+};
+
 // Pick latest pending date matching the active date range (or up to header date), formatted DD/MM/YY
 const getLatestPendingDateFormatted = (dataItem, { fromDateStr = "", toDateStr = "", dateStr = "" } = {}) => {
   const rawDates =
@@ -907,7 +936,7 @@ export default function PendingTask() {
   const [fromDate, setFromDate] = useState(null);
   const [toDate, setToDate] = useState(null);
 
-  const { isUtilityOrFacility } = getActivePlantInfo();
+  const { isUtility, isFacility, isUtilityOrFacility } = getActivePlantInfo();
   const effectiveLine = isUtilityOrFacility
     ? (filters.mainLine ?? (filters.line && filters.line !== filters.processNo ? filters.line : null))
     : filters.line;
@@ -1327,20 +1356,71 @@ function buildExcelRowsFromData(data, dateContext = {}) {
     }
 
     const currentDate = formatLocalYMD(new Date());
+    const fileDate = dateStr || currentDate;
     const dateRangeSuffix =
       fromDateStr || toDateStr
         ? `-${fromDateStr || "start"}-to-${toDateStr || "latest"}`
         : "";
     const filterSuffix = ageFilter !== "ALL" ? `-${ageFilter}-days` : "";
-    
+
     let filterInfo = "";
     if (effectiveLine) filterInfo += `-line-${effectiveLine}`;
     if (filters.rS) filterInfo += `-rS-${filters.rS}`;
     if (filters.group) filterInfo += `-group-${filters.group}`;
-    
-    const filename = `${currentDate}-pending-cards${dateRangeSuffix}${filterInfo}${filterSuffix}.xlsx`;
-    
-    const worksheet = XLSX.utils.aoa_to_sheet([header, ...body]);
+
+    const filename = `${fileDate}-pending-cards${dateRangeSuffix}${filterInfo}${filterSuffix}.xlsx`;
+
+    const exportDateLabel = resolvePendingExportDateLabel({
+      dateStr,
+      fromDateStr,
+      toDateStr,
+      currentDate,
+    });
+    const deptLabel =
+      filters.pS === "S"
+        ? isUtilityOrFacility
+          ? "Vendor"
+          : "Production Dept"
+        : isUtilityOrFacility
+        ? "Inhouse"
+        : "Maint Dept";
+    const baseLineLabel = effectiveLine || (isUtility ? "All Plants" : isFacility ? "All Areas" : "All Lines");
+    const lineLabel =
+      filters.rS && filters.rS !== effectiveLine ? `${baseLineLabel} (${filters.rS})` : baseLineLabel;
+    const ageLabel =
+      ageFilter === "ALL"
+        ? "All Overdue"
+        : ageFilter === ">20"
+        ? "Overdue >20 days"
+        : `Overdue ${ageFilter} days`;
+
+    const topBarRow = [
+      "PENDING ITEMS",
+      "DATE",
+      exportDateLabel,
+      "DEPT",
+      deptLabel,
+      "LINE",
+      lineLabel,
+      "FILTER",
+      ageLabel,
+      `TOTAL: ${body.length}`,
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet([topBarRow, [], header, ...body]);
+    worksheet["!cols"] = [
+      { wch: 15 },
+      { wch: 14 },
+      { wch: 26 },
+      { wch: 18 },
+      { wch: 36 },
+      { wch: 14 },
+      { wch: 22 },
+      { wch: 20 },
+      { wch: 20 },
+      { wch: 14 },
+    ];
+
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Pending Tasks");
     XLSX.writeFile(workbook, filename);
