@@ -1028,10 +1028,8 @@ async function refineDataByLine(report, selectedLine, referenceYMD = null) {
 
     const actualDone = o.okCount + o.ngCount;
     const isFutureDay = Boolean(todayYMD && o.entryFor > todayYMD);
-    o.pendingCount =
-      isFutureDay || (o.holiday && actualDone === 0)
-        ? 0
-        : Math.max(0, o.totalItemCount - actualDone);
+    // Holidays are included in planned/pending up to today; only future dates stay 0 pending.
+    o.pendingCount = isFutureDay ? 0 : Math.max(0, o.totalItemCount - actualDone);
 
     if (!lineCumPending[o.line]) lineCumPending[o.line] = 0;
     lineCumPending[o.line] += o.pendingCount;
@@ -1686,21 +1684,8 @@ async function buildTbmOverallStatus({
   }
   extraLines.forEach((l) => linesToProcess.push(l));
 
-  // Fetch active holidays spanning [min(startYMD, todayYMD), max(endYMD, todayYMD)]
   const minBoundYMD = startYMD < todayYMD ? startYMD : todayYMD;
   const maxBoundYMD = endYMD > todayYMD ? endYMD : todayYMD;
-  const holidaySearchStart = ymdToLocalDate(addDaysYMD(minBoundYMD, -1));
-  const holidaySearchEnd = ymdToLocalDate(addDaysYMD(maxBoundYMD, 1));
-  holidaySearchEnd.setHours(23, 59, 59, 999);
-  const holidayDocs = await HolidayCalendarModel.find({
-    deleted: { $ne: true },
-    date: { $gte: holidaySearchStart, $lte: holidaySearchEnd },
-  });
-  const holidayYMDSet = new Set();
-  holidayDocs.forEach((h) => {
-    const hYMD = normalizeYMD(h.date);
-    if (hYMD) holidayYMDSet.add(hYMD);
-  });
 
   // Helper: check if a checkitem is scheduled for a given date
   const isItemScheduledForDate = (it, dateObj) => {
@@ -1797,15 +1782,13 @@ async function buildTbmOverallStatus({
     }
   });
 
-  // Build selected range dates and actual today's date object
+  // Build selected range dates and actual today's date object (holidays included in schedule)
   const todayDateObj = ymdToLocalDate(todayYMD);
   const rangeDates = eachYMDInRange(startYMD, endYMD).map((dp) => ({
     ymd: dp.ymd,
     dateObj: ymdToLocalDate(dp.ymd),
-    isHoliday: holidayYMDSet.has(dp.ymd),
     isFuture: dp.ymd > todayYMD,
   }));
-  const isTodayHoliday = holidayYMDSet.has(todayYMD);
 
   // 3. Build matrix rows
   const linesData = [];
@@ -1827,19 +1810,16 @@ async function buildTbmOverallStatus({
     const cardList = Array.from(cardMap.entries()).map(([proc, items]) => ({ proc, items }));
 
     // Actual Today's Target (always today's date, independent of From->To range filter)
-    const todaysPlan = isTodayHoliday
-      ? 0
-      : cardList.reduce(
-          (acc, c) => acc + c.items.filter((it) => isItemScheduledForDate(it, todayDateObj)).length,
-          0
-        );
+    const todaysPlan = cardList.reduce(
+      (acc, c) => acc + c.items.filter((it) => isItemScheduledForDate(it, todayDateObj)).length,
+      0
+    );
     const todaysActual = actualTodayCompletedItems[lineName]?.size || 0;
 
-    // Selected Date Range Status (respects From -> To filter, skips holidays, caps Pending at today)
+    // Selected Date Range Status (respects From -> To filter, includes holidays, caps Pending at today)
     let cumPlanAod = 0;
     let pendingEligiblePlan = 0;
     for (const rDate of rangeDates) {
-      if (rDate.isHoliday) continue;
       const dayPlan = cardList.reduce(
         (acc, c) => acc + c.items.filter((it) => isItemScheduledForDate(it, rDate.dateObj)).length,
         0
