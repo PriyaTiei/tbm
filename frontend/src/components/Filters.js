@@ -1,4 +1,10 @@
-import { UTILITY_MASTER_MAP, FACILITY_MASTER_MAP, getActivePlantInfo } from "../config/plantEquipmentMaster";
+import {
+  UTILITY_MASTER_MAP,
+  FACILITY_MASTER_MAP,
+  getActivePlantInfo,
+  getLineGroup,
+  fetchDeptMachineCatalog,
+} from "../config/plantEquipmentMaster";
 import React, { Fragment, useState, useEffect, useRef } from "react";
 import DatePicker from "react-date-picker";
 import { useDispatch, useSelector } from "react-redux";
@@ -350,69 +356,57 @@ function Filters() {
 
   const { isUtility, isFacility, isUtilityOrFacility, masterMap } = getActivePlantInfo();
 
-  const getLineGroup = (line) => {
-    if (!line) return "Other Lines";
-    const lower = String(line).toLowerCase();
-    if (lower.includes("assembly")) return "Assembly";
-    if (
-      lower.includes("block") ||
-      lower.includes("crank") ||
-      lower.includes("head") ||
-      lower.includes("cam")
-    ) {
-      return "Machining";
-    }
-    return "Other Lines";
-  };
+  const [deptCatalog, setDeptCatalog] = useState([]);
 
-  const getInitialLines = () => {
-    if (masterMap) {
-      return new Set(Object.keys(masterMap));
-    }
-    return new Set();
-  };
+  useEffect(() => {
+    let cancelled = false;
+    fetchDeptMachineCatalog(filters.pS).then((list) => {
+      if (!cancelled) {
+        setDeptCatalog(Array.isArray(list) ? list : []);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters.pS]);
 
-  const allDiscoveredLinesRef = useRef(getInitialLines());
-  const currentDateKey = `${filters.y}-${filters.m}-${filters.d}-${filters.dt}-${filters.pS}`;
-  const prevDateKeyRef = useRef(currentDateKey);
-  const prevDeptRef = useRef(filters.pS);
+  const isStrictHome = location.pathname === "/";
+  const isDataForCurrentDept =
+    machineData && (machineData.pS === undefined || machineData.pS === filters.pS);
+  const hasScheduledHomeData =
+    isStrictHome &&
+    machineData &&
+    Array.isArray(machineData.machineData) &&
+    machineData.machineData.length > 0 &&
+    isDataForCurrentDept;
 
-  // If date or department changes, reset discovered lines so lines from other dates/departments do not leak
-  if (prevDateKeyRef.current !== currentDateKey) {
-    prevDateKeyRef.current = currentDateKey;
-    prevDeptRef.current = filters.pS;
-    allDiscoveredLinesRef.current = getInitialLines();
-  }
+  // On Home (/), use the date-filtered machine list once loaded; on all other pages
+  // (Pending Items, Judgement History, Verification, Holidays, etc.), use full department lines.
+  const sourceMachines = hasScheduledHomeData
+    ? machineData.machineData
+    : deptCatalog.length > 0
+      ? deptCatalog
+      : isDataForCurrentDept && Array.isArray(machineData?.machineData)
+        ? machineData.machineData
+        : [];
 
-  // Populate strictly the lines scheduled for the current day and current department
-  // Check that machineData actually matches the current department to prevent cross-department data leaks
-  const isDataForCurrentDept = machineData && (machineData.pS === undefined || machineData.pS === filters.pS);
-
-  if (machineData && machineData.machineData != undefined && Array.isArray(machineData.machineData) && isDataForCurrentDept) {
-    // Dynamically show ONLY sublines scheduled for that day in both Production and Maintenance
-    const scheduledLines = new Set(
-      machineData.machineData
-        .map((element) => element && element.line)
-        .filter(Boolean)
-    );
-    if (isUtilityOrFacility && masterMap) {
-      Object.keys(masterMap).forEach((line) => scheduledLines.add(line));
-    }
-    allDiscoveredLinesRef.current = scheduledLines;
+  const discoveredLines = new Set(
+    sourceMachines.map((element) => element && element.line).filter(Boolean)
+  );
+  if (isUtilityOrFacility && masterMap) {
+    Object.keys(masterMap).forEach((line) => discoveredLines.add(line));
   }
 
   const groupedLines = {};
   const uniqueGroups = new Set();
-  const allSubLines = new Set();
 
-  allDiscoveredLinesRef.current.forEach((lineName) => {
+  discoveredLines.forEach((lineName) => {
     const group = getLineGroup(lineName);
     uniqueGroups.add(group);
     if (!groupedLines[group]) {
       groupedLines[group] = new Set();
     }
     groupedLines[group].add(lineName);
-    allSubLines.add(lineName);
   });
 
   const preferredOrder = ["Assembly", "Machining"];
@@ -426,19 +420,12 @@ function Filters() {
 
   let lineOptions = [];
   if (isUtilityOrFacility) {
-    const linesSet = new Set(masterMap ? Object.keys(masterMap) : []);
-    allDiscoveredLinesRef.current.forEach((lineName) => linesSet.add(lineName));
-    if (machineData && machineData.machineData) {
-      machineData.machineData.forEach((element) => {
-        if (element && element.line) linesSet.add(element.line);
-      });
-    }
     lineOptions = [
       {
         value: null,
         label: isUtility ? "All Plants" : "All Areas",
       },
-      ...Array.from(linesSet)
+      ...Array.from(discoveredLines)
         .sort()
         .map((lineName) => ({
           value: lineName,
@@ -459,7 +446,7 @@ function Filters() {
   let subLineOptions = [];
 
   if (isUtilityOrFacility && masterMap) {
-    const rawMachines = machineData?.machineData || [];
+    const rawMachines = sourceMachines;
     if (selectedMainLine) {
       const matchLine = rawMachines.find((m) => m.line === selectedMainLine);
       const equipmentSet = new Set(matchLine?.processNos || []);
@@ -477,7 +464,7 @@ function Filters() {
         })),
       ];
     } else {
-      const allLines = Array.from(allDiscoveredLinesRef.current).sort();
+      const allLines = Array.from(discoveredLines).sort();
       const groupedEquipment = allLines.map((lineName) => {
         const matchLine = rawMachines.find((m) => m.line === lineName);
         const eqSet = new Set(matchLine?.processNos || []);
