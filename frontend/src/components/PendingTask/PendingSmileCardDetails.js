@@ -6,7 +6,17 @@ import { toast } from "react-toastify";
 import moment from "moment"
 import TrendGraphModal from "./../TrendGraphModal";
 
-export default function PendingSmileCardDetails({ list, entryFor, checkItems }) {
+const formatEntryForYMD = (val) => {
+  if (!val) return "";
+  const str = String(val).trim();
+  const ymdMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (ymdMatch) {
+    return `${Number(ymdMatch[1])}-${Number(ymdMatch[2])}-${Number(ymdMatch[3])}`;
+  }
+  return moment(val).format("YYYY-M-DD").replace(/\b0/g, "");
+};
+
+export default function PendingSmileCardDetails({ list, entryFor, checkItems, onSaved }) {
 
   const auth = useSelector((state) => state.auth);
   const [image, setImage] = useState(null);
@@ -14,7 +24,7 @@ export default function PendingSmileCardDetails({ list, entryFor, checkItems }) 
 
 
   const checkedByNew = useSelector((state) => state.checkedBy);
-  const entryForStr = moment(entryFor).format('YYYY-M-DD').replace(/\b0/g, '');
+  const entryForStr = formatEntryForYMD(entryFor);
 
 
 
@@ -43,7 +53,7 @@ export default function PendingSmileCardDetails({ list, entryFor, checkItems }) 
   } = list;
 
   useEffect(() => {
-    setMspecs(m_spec)
+    setMspecs(Array.isArray(m_spec) ? m_spec : []);
   }, [list])
 
 
@@ -62,17 +72,17 @@ export default function PendingSmileCardDetails({ list, entryFor, checkItems }) 
   };
 
   useEffect(() => {
-    if (images !== null) {
+    if (Array.isArray(images) && images.length > 0) {
       setImage(images[0]);
+    } else {
+      setImage(null);
     }
-  }, []);
+  }, [images]);
 
   const [showModal, setShowModal] = useState(false);
 
   const validateInputs = () => {
-    console.log(mspecs)
-    return mspecs.every(spec => 'm_value' in spec && spec.m_value !== '');
-
+    return (mspecs || []).every(spec => 'm_value' in spec && spec.m_value !== '');
   };
 
   const dailyEntry = (e) => {
@@ -102,6 +112,7 @@ export default function PendingSmileCardDetails({ list, entryFor, checkItems }) 
             .then((result) => {
               if (result.data.success) {
                 toast.success("saved data");
+                if (onSaved) onSaved(data.result);
               }
             })
             .catch((err) => {

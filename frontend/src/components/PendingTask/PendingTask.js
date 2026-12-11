@@ -827,6 +827,7 @@ import Loading from "../Loading";
 import { Button } from "react-bootstrap";
 import axios from "axios";
 import DatePicker from "react-date-picker";
+import { getActivePlantInfo } from "../../config/plantEquipmentMaster";
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
 
@@ -902,8 +903,14 @@ export default function PendingTask() {
   const [isExcelDataReady, setIsExcelDataReady] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [genMessage, setGenMessage] = useState("");
+  const [refreshTick, setRefreshTick] = useState(0);
   const [fromDate, setFromDate] = useState(null);
   const [toDate, setToDate] = useState(null);
+
+  const { isUtilityOrFacility } = getActivePlantInfo();
+  const effectiveLine = isUtilityOrFacility
+    ? (filters.mainLine ?? (filters.line && filters.line !== filters.processNo ? filters.line : null))
+    : filters.line;
 
   const handleFromDateChange = (val) => {
     setFromDate(val || null);
@@ -924,43 +931,6 @@ export default function PendingTask() {
     setToDate(null);
   };
 
-  const handleGeneratePending = () => {
-    setGenerating(true);
-    setGenMessage("");
-
-    let dateParam = "";
-    if (filters.y && filters.m && filters.dt) {
-      const filterDate = new Date(Date.UTC(filters.y, filters.m - 1, filters.dt));
-      filterDate.setUTCDate(filterDate.getUTCDate() - 1);
-      const y = filterDate.getUTCFullYear();
-      const m = filterDate.getUTCMonth() + 1;
-      const d = filterDate.getUTCDate();
-      dateParam = `?date=${y}-${m}-${d}`;
-    }
-
-    const genUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/pendingTasks/generate${dateParam}`;
-    axios
-      .get(genUrl)
-      .then((res) => {
-        setGenerating(false);
-        const count = res.data.count !== undefined ? res.data.count : (res.data.pendingTaskList?.length || 0);
-        setGenMessage(`Generated ${count} pending items!`);
-        setTimeout(() => setGenMessage(""), 4000);
-        dispatch(getPendingTasks(queryStr));
-        const summaryUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/pendingTasks/by-age?${queryStr}`;
-        axios.get(summaryUrl).then((sRes) => {
-          if (sRes.data?.ageSummary) setAgeSummary(sRes.data.ageSummary);
-        });
-      })
-      .catch((err) => {
-        setGenerating(false);
-        setGenMessage("Error: " + (err.response?.data?.message || err.message));
-        setTimeout(() => setGenMessage(""), 5000);
-      });
-  };
-
-  console.log("filters =", filters);
-
   const dateStr =
     filters.y && filters.m && filters.dt
       ? `${filters.y}-${String(filters.m).padStart(2, "0")}-${String(filters.dt).padStart(2, "0")}`
@@ -971,8 +941,11 @@ export default function PendingTask() {
 
   const queryStr =
     `pS=${filters.pS || ""}` +
-    (filters.line ? `&line=${encodeURIComponent(filters.line)}` : "") +
+    (effectiveLine ? `&line=${encodeURIComponent(effectiveLine)}` : "") +
     (filters.rS ? `&rS=${encodeURIComponent(filters.rS)}` : "") +
+    (filters.group ? `&group=${encodeURIComponent(filters.group)}` : "") +
+    (filters.processNo ? `&processNo=${encodeURIComponent(filters.processNo)}` : "") +
+    (filters.cardNo ? `&cardNo=${encodeURIComponent(filters.cardNo)}` : "") +
     (dateStr ? `&date=${dateStr}` : "") +
     (fromDateStr ? `&fromDate=${fromDateStr}` : "") +
     (toDateStr ? `&toDate=${toDateStr}` : "") +
@@ -982,12 +955,45 @@ export default function PendingTask() {
     (filters.m !== undefined && filters.m !== null ? `&m=${filters.m}` : "") +
     (filters.y !== undefined && filters.y !== null ? `&y=${filters.y}` : "");
 
+  const handleGeneratePending = () => {
+    setGenerating(true);
+    setGenMessage("");
+
+    const upToDate = toDateStr || dateStr || formatLocalYMD(new Date());
+    const genParams = new URLSearchParams();
+    genParams.set("upToDate", upToDate);
+    if (filters.pS) genParams.set("pS", filters.pS);
+    if (effectiveLine) genParams.set("line", effectiveLine);
+    if (filters.rS) genParams.set("rS", filters.rS);
+    if (filters.group) genParams.set("group", filters.group);
+    if (filters.processNo) genParams.set("processNo", filters.processNo);
+    if (filters.cardNo) genParams.set("cardNo", filters.cardNo);
+
+    const genUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/pendingTasks/generate?${genParams.toString()}`;
+    axios
+      .get(genUrl)
+      .then((res) => {
+        setGenerating(false);
+        const count = res.data.count !== undefined ? res.data.count : (res.data.pendingTaskList?.length || 0);
+        setGenMessage(`Synced ${count} pending items!`);
+        setTimeout(() => setGenMessage(""), 4000);
+        setRefreshTick((t) => t + 1);
+      })
+      .catch((err) => {
+        setGenerating(false);
+        setGenMessage("Error: " + (err.response?.data?.message || err.message));
+        setTimeout(() => setGenMessage(""), 5000);
+      });
+  };
+
+  console.log("filters =", filters);
+
   // Fetch regular pending tasks data (for when ageFilter is "ALL")
   useEffect(() => {
     if (ageFilter === "ALL") {
       dispatch(getPendingTasks(queryStr));
     }
-  }, [dispatch, queryStr, ageFilter, location.key]);
+  }, [dispatch, queryStr, ageFilter, location.key, refreshTick]);
 
   // Fetch age summary whenever filters change (including pS, line, rS)
   useEffect(() => {
@@ -1003,7 +1009,7 @@ export default function PendingTask() {
         console.error("Age summary fetch error:", err);
         setAgeSummary({ "1-10": 0, "11-20": 0, "20+": 0 });
       });
-  }, [queryStr, location.key]); // This will update whenever any filter changes
+  }, [queryStr, location.key, refreshTick]); // This will update whenever any filter changes
 
   // Fetch age-filtered data from the new API
   useEffect(() => {
@@ -1039,7 +1045,7 @@ export default function PendingTask() {
           setAgeFilterLoading(false);
         });
     }
-  }, [ageFilter, queryStr, location.key]);
+  }, [ageFilter, queryStr, location.key, refreshTick]);
 
   const { loading, pendingTasksData, error } = pendingTasks;
 
@@ -1142,8 +1148,8 @@ export default function PendingTask() {
   // Build Excel data whenever display data changes
   useEffect(() => {
     if (!displayData || displayData.length === 0) {
-      setIsExcelDataReady(false);
       setBody([]);
+      setIsExcelDataReady(true);
       return;
     }
 
@@ -1328,8 +1334,9 @@ function buildExcelRowsFromData(data, dateContext = {}) {
     const filterSuffix = ageFilter !== "ALL" ? `-${ageFilter}-days` : "";
     
     let filterInfo = "";
-    if (filters.line) filterInfo += `-line-${filters.line}`;
+    if (effectiveLine) filterInfo += `-line-${effectiveLine}`;
     if (filters.rS) filterInfo += `-rS-${filters.rS}`;
+    if (filters.group) filterInfo += `-group-${filters.group}`;
     
     const filename = `${currentDate}-pending-cards${dateRangeSuffix}${filterInfo}${filterSuffix}.xlsx`;
     
@@ -1492,7 +1499,7 @@ function buildExcelRowsFromData(data, dateContext = {}) {
                 className="fw-semibold shadow-sm d-flex align-items-center gap-1.5"
                 onClick={handleGeneratePending}
                 disabled={generating}
-                title="Detect & generate overdue pending cards from yesterday"
+                title="Sync & refresh overdue pending tasks up to selected date"
               >
                 <i className={`bi ${generating ? "bi-arrow-repeat spin" : "bi-lightning-charge-fill"}`}></i>
                 <span>{generating ? "Detecting..." : "Detect Overdue Tasks"}</span>
@@ -1520,6 +1527,8 @@ function buildExcelRowsFromData(data, dateContext = {}) {
                   <span>
                     {isLoading
                       ? "Loading data..."
+                      : displayData.length === 0
+                      ? "No data to export"
                       : !isExcelDataReady
                       ? "Preparing Excel..."
                       : "No data to export"}

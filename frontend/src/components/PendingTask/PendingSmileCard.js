@@ -46,6 +46,7 @@ export default function PendingSmileCard() {
   const initialPage = (!isNaN(urlPage) && urlPage > 0) ? urlPage : 1;
   const [page, setPage] = useState(initialPage);
   const [list, setList] = useState();
+  const [completedIds, setCompletedIds] = useState({});
   const dispatch = useDispatch();
   const auth = useSelector((state) => state.auth);
   const level = auth.user ? auth.user.level : 0;
@@ -150,9 +151,24 @@ export default function PendingSmileCard() {
     dispatch(setCheckedBy(checkedByCurrent))
   }, [checkedByCurrent]) 
 
+  const activeEntry = processData[idIndex];
+  const activeEntryDate = activeEntry?.pendingDate || activeEntry?.entryDates?.[0] || "";
+  const activeEntryDateDisplay = activeEntryDate
+    ? String(activeEntryDate).split("T")[0].split("-").reverse().join("/")
+    : "";
+  const activeEntryKey = activeEntry?.id || `${activeEntry?.checkItem || ""}_${activeEntryDate}_${idIndex}`;
+  const isEntryCompleted = Boolean(completedIds[activeEntryKey]);
+
+  const handleEntrySaved = (resultStatus) => {
+    setCompletedIds((prev) => ({
+      ...prev,
+      [activeEntryKey]: resultStatus,
+    }));
+  };
+
   return (
     <Fragment>
-      <div className="d-flex flex-wrap my-2 ">
+      <div className="d-flex flex-wrap align-items-center my-2 ">
         <button
           className={`btn btn-sm btn-info mx-2 ${disabledPrevious} `}
           onClick={changePageMinus}
@@ -163,7 +179,7 @@ export default function PendingSmileCard() {
           ></i>{" "}
           {`Previous Page`}
         </button>
-        <p>
+        <p className="mb-0">
           Page {page} of {counts}
         </p>
         <button
@@ -176,6 +192,16 @@ export default function PendingSmileCard() {
             style={{ fontSize: "1.1rem", color: "dark" }}
           ></i>
         </button>
+        {activeEntryDateDisplay && (
+          <span className="badge bg-warning text-dark mx-2 py-2 px-3">
+            Pending Date: {activeEntryDateDisplay}
+          </span>
+        )}
+        {isEntryCompleted && (
+          <span className="badge bg-success mx-2 py-2 px-3">
+            Saved ({completedIds[activeEntryKey]})
+          </span>
+        )}
         {level >= 10 && (
             <input
               type="text"
@@ -188,7 +214,12 @@ export default function PendingSmileCard() {
 
       </div>
       {list ? (
-        <PendingSmileCardDetails key={list._id} list={list} entryFor={processData[idIndex]?.entryDates?.[0]} />
+        <PendingSmileCardDetails
+          key={`${list._id}_${activeEntryDate}_${idIndex}`}
+          list={list}
+          entryFor={activeEntryDate}
+          onSaved={handleEntrySaved}
+        />
       ) : (
         <div>No data found</div>
       )}

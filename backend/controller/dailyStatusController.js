@@ -11,6 +11,33 @@ const DailyStatusVerificationModel = require("../mongoSchema/dailyStatusVerifica
 const AbnormalityModel = require("../mongoSchema/abnormalityModel");
 const CardRaisedModel = require("../mongoSchema/cardRaisedModel");
 var mongoose = require('mongoose');
+const { normalizeYMD } = require("../util/pendingCalculator");
+
+/**
+ * Remove only the completed entryFor date from a PendingTask document,
+ * deleting the document only when no pending entryDates remain.
+ */
+async function resolvePendingDateForCheckItem(checkItemId, entryFor) {
+  const pendingTask = await PendingTask.findOne({ checkItem: checkItemId });
+  if (!pendingTask) return null;
+
+  const completedYMD = normalizeYMD(entryFor);
+  const remainingDates = Array.isArray(pendingTask.entryDates)
+    ? pendingTask.entryDates.filter((d) => {
+        const ymd = normalizeYMD(d);
+        return ymd && completedYMD && ymd !== completedYMD;
+      })
+    : [];
+
+  if (remainingDates.length === 0) {
+    await PendingTask.deleteOne({ _id: pendingTask._id });
+  } else {
+    pendingTask.entryDates = remainingDates;
+    await pendingTask.save();
+  }
+  return pendingTask;
+}
+exports.resolvePendingDateForCheckItem = resolvePendingDateForCheckItem;
 
 exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
   var { checkItem, result, value, user, entryFor, pS, line, remarks, checkedBy, m_specs } =
@@ -65,9 +92,8 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
       validateBeforeSave: false,
     });
 
-    const pendingTask = await PendingTask.findOne({ checkItem: checkItem });
-    if (pendingTask) {
-      await pendingTask.remove();
+    if (result === "OK" || result === "NG") {
+      await resolvePendingDateForCheckItem(checkItem, entryFor);
     }
 
     return res.status(200).json({ success: true, dailyStatus });
@@ -86,12 +112,12 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
       glVerify: cItem.glVerify
     });
 
-    const pendingTask = await PendingTask.findOne({ checkItem: checkItem });
+    const pendingTask =
+      result === "OK" || result === "NG"
+        ? await resolvePendingDateForCheckItem(checkItem, entryFor)
+        : null;
 
     if (pendingTask) {
-      // pendingTask.result = result;
-      // await pendingTask.save();
-      await pendingTask.remove();
       const graph = await DailyGraphModel.findOne({
         pS: pS,
         line: line,
