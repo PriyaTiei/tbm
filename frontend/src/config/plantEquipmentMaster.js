@@ -4,6 +4,7 @@
  * Ensures filters are always populated immediately on page load,
  * regardless of schedule date or API loading state.
  */
+import axios from "axios";
 
 export const UTILITY_MASTER_MAP = {
   "66KV Sub station": [
@@ -231,4 +232,59 @@ export function getActivePlantInfo() {
     isUtilityOrFacility,
     masterMap,
   };
+}
+
+export function getLineGroup(line) {
+  if (!line) return "Other Lines";
+  const lower = String(line).toLowerCase();
+  if (lower.includes("assembly")) return "Assembly";
+  if (
+    lower.includes("block") ||
+    lower.includes("crank") ||
+    lower.includes("head") ||
+    lower.includes("cam")
+  ) {
+    return "Machining";
+  }
+  return "Other Lines";
+}
+
+const DEPT_CATALOG_TTL_MS = 30000;
+const deptCatalogCache = new Map();
+const deptCatalogRequests = new Map();
+
+/**
+ * Fetch all active lines & processNos for a department (pS) independent of schedule date,
+ * cached briefly with in-flight deduplication so Filters and BarChart stay populated on all pages.
+ */
+export async function fetchDeptMachineCatalog(pS) {
+  const key = String(pS || "").trim().toUpperCase();
+  const cached = deptCatalogCache.get(key);
+  if (cached && Date.now() - cached.ts < DEPT_CATALOG_TTL_MS) {
+    return cached.data;
+  }
+  if (deptCatalogRequests.has(key)) {
+    return deptCatalogRequests.get(key);
+  }
+
+  const host =
+    process.env.REACT_APP_HOST ||
+    (typeof window !== "undefined" ? window.location.hostname : "localhost");
+  const port = process.env.REACT_APP_PORT || "5051";
+  const url = `http://${host}:${port}/head/headMachineList`;
+
+  const reqPromise = axios
+    .get(url, { params: pS ? { pS } : {} })
+    .then((res) => {
+      const list = Array.isArray(res?.data?.machineData) ? res.data.machineData : [];
+      deptCatalogCache.set(key, { ts: Date.now(), data: list });
+      return list;
+    })
+    .catch(() => [])
+    .finally(() => {
+      deptCatalogRequests.delete(key);
+    });
+
+  deptCatalogRequests.set(key, reqPromise);
+  return reqPromise;
 }
