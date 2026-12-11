@@ -101,30 +101,30 @@ function SmileCardDetails({ list, image, setImage }) {
 
 
   useEffect(() => {
-    if (m_spec.length) {
+    if (Array.isArray(m_spec) && m_spec.length) {
       setLabelUnits(m_spec)
     }
 
   }, [m_spec])
-  const [actionNew, setActionNew] = useState(action === null ? "" : action);
-  const [cardNoNew, setCardNoNew] = useState(cardNo === null ? "" : cardNo);
-  const [groupNew, setGroupNew] = useState(group === null ? "" : group);
+  const [actionNew, setActionNew] = useState(action == null ? "" : action);
+  const [cardNoNew, setCardNoNew] = useState(cardNo == null ? "" : cardNo);
+  const [groupNew, setGroupNew] = useState(group == null ? "" : group);
   const [tlVerifys, setVerifTL] = useState(tlVerify ? tlVerify : false);
   const [glVerifys, setVerifGL] = useState(glVerify ? glVerify : false);
   const [categoryCtrlNew, setCategoryCtrlNew] = useState(
-    categoryCtrl === null ? "" : categoryCtrl
+    categoryCtrl == null ? "" : categoryCtrl
   );
   const [commonItemNew, setCommonItemNew] = useState(
-    commonItem === null ? "" : commonItem
+    commonItem == null ? "" : commonItem
   );
   // const [createdAtNew, setCreatedAtNew] = useState(
   //   commonItem === null ? "" : commonItem
   // );
   const [criterionNew, setCriterionNew] = useState(
-    criterion === null ? "" : criterion
+    criterion == null ? "" : criterion
   );
-  const [cycleNew, setCycleNew] = useState(cycle === null ? "" : cycle);
-  const [dNew, setDNew] = useState(d === null ? "" : d);
+  const [cycleNew, setCycleNew] = useState(cycle == null ? "" : cycle);
+  const [dNew, setDNew] = useState(Array.isArray(d) && d.length ? d : [9999]);
   const [entryDateNew, setEntryDateNew] = useState(
     entryDate == null
       ? new Date(Date.now())
@@ -135,47 +135,47 @@ function SmileCardDetails({ list, image, setImage }) {
   );
 
   const [holidayOperationNew, setHolidayOperationNew] = useState(
-    holidayOperation === null ? "" : holidayOperation
+    holidayOperation == null ? "" : holidayOperation
   );
-  const [imagesNew, setImagesNew] = useState(images === null ? "" : images);
-  const [lineNew, setLineNew] = useState(line === null ? "" : line);
-  const [mNew, setMNew] = useState(m === null ? "" : m);
+  const [imagesNew, setImagesNew] = useState(images == null ? "" : images);
+  const [lineNew, setLineNew] = useState(line == null ? "" : line);
+  const [mNew, setMNew] = useState(Array.isArray(m) && m.length ? m : [9999]);
   const [methodWssNoNew, setMethodWssNoNew] = useState(
-    methodWssNo === null ? "" : methodWssNo
+    methodWssNo == null ? "" : methodWssNo
   );
-  const [modelNew, setModelNew] = useState(model === null ? "" : model);
-  const [pSNew, setPSNew] = useState(pS === null ? "" : pS);
+  const [modelNew, setModelNew] = useState(model == null ? "" : model);
+  const [pSNew, setPSNew] = useState(pS == null ? "" : pS);
   const [prepManHrNew, setPrepManHrNew] = useState(
-    prepManHr === null ? "" : prepManHr
+    prepManHr == null ? "" : prepManHr
   );
   const [processNoNew, setProcessNoNew] = useState(
-    processNo === null ? "" : processNo
+    processNo == null ? "" : processNo
   );
   const [qualityOnePointNew, setQualityOnePointNew] = useState(
-    qualityOnePoint === null ? "" : qualityOnePoint
+    qualityOnePoint == null ? "" : qualityOnePoint
   );
-  const [rSNew, setRSNew] = useState(rS === null ? "" : rS);
-  const [reasonNew, setReasonNew] = useState(reason === null ? "" : reason);
-  const [remarkNew, setRemarkNew] = useState(remark === null ? "" : remark);
+  const [rSNew, setRSNew] = useState(rS == null ? "" : rS);
+  const [reasonNew, setReasonNew] = useState(reason == null ? "" : reason);
+  const [remarkNew, setRemarkNew] = useState(remark == null ? "" : remark);
   const [safetyOnePointNew, setSafetyOnePointNew] = useState(
-    safetyOnePoint === null ? "" : safetyOnePoint
+    safetyOnePoint == null ? "" : safetyOnePoint
   );
-  const [toolNew, setToolNew] = useState(tool === null ? "" : tool);
-  const [wNew, setWNew] = useState(w === null ? "" : w);
-  const [wHrNew, setWHrNew] = useState(wHr === null ? "" : wHr);
+  const [toolNew, setToolNew] = useState(tool == null ? "" : tool);
+  const [wNew, setWNew] = useState(Array.isArray(w) && w.length ? w : [9999]);
+  const [wHrNew, setWHrNew] = useState(wHr == null ? "" : wHr);
   const [workDetailNew, setWorkDetailNew] = useState(
-    workDetail === null ? "" : workDetail
+    workDetail == null ? "" : workDetail
   );
   const [workManpowerNew, setWorkManpowerNew] = useState(
-    workManpower === null ? "" : workManpower
+    workManpower == null ? "" : workManpower
   );
   const [workOnePointNew, setWorkOnePointNew] = useState(
-    workOnePoint === null ? "" : workOnePoint
+    workOnePoint == null ? "" : workOnePoint
   );
   const [workTimeNew, setWorkTimeNew] = useState(
-    workTime === null ? "" : workTime
+    workTime == null ? "" : workTime
   );
-  const [yNew, setYNew] = useState(y === null ? "" : y);
+  const [yNew, setYNew] = useState(Array.isArray(y) && y.length ? y : [9999]);
 
   const optionsPS = isUtilityOrFacility
     ? [
