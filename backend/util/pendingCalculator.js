@@ -241,6 +241,9 @@ const isItemScheduledForDate = (item, dateParts) => {
   if (!wArr.includes(9999) && !wArr.includes(9) && !wArr.includes(weekNo)) return false;
 
   const dArr = Array.isArray(item.d) && item.d.length > 0 ? item.d.map(Number) : [9999];
+  // Daily/wildcard (9999) items do not run on Sundays unless Sunday (0 or 7) is explicitly set.
+  if (dayOfWeek === 0 && !dArr.includes(7) && !dArr.includes(0)) return false;
+
   const matchesDay =
     dArr.includes(9999) ||
     dArr.includes(9) ||

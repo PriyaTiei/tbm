@@ -86,6 +86,28 @@ const convertDate = (inputDate) => {
     return formattedDate;
 };
 
+const formatLocalYMD = (date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+};
+
+const parseYMDToLocalDate = (ymd) => {
+    if (!ymd) return null;
+    const match = String(ymd).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!match) return null;
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+};
+
+const normalizeChartYMD = (val) => {
+    if (!val) return "";
+    const raw = String(val).trim().split("T")[0];
+    const match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!match) return raw;
+    return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
+};
+
 const customSelectStyles = {
     control: (base, state) => ({
         ...base,
@@ -326,17 +348,19 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
         dispatch(fetchReportData({ year: years, month: monthNumbers + 1, pS: pS, line: line }));
 
         function getFirstMonday(year, month) {
-            let date = new Date(year, month, 1);
+            const date = new Date(year, month, 1);
             while (date.getDay() !== 1) {
                 date.setDate(date.getDate() + 1);
             }
-            date.setDate(date.getDate() + 1);
-            return date.toISOString().split("T")[0];
+            return formatLocalYMD(date);
         }
 
         function daysBetween(date1, date2) {
+            const d1 = parseYMDToLocalDate(date1);
+            const d2 = parseYMDToLocalDate(date2);
+            if (!d1 || !d2) return 0;
             const oneDay = 24 * 60 * 60 * 1000;
-            return Math.round((new Date(date2) - new Date(date1)) / oneDay);
+            return Math.round((d2 - d1) / oneDay);
         }
 
         function daysInMonth(month, year) {
@@ -350,9 +374,9 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
         const nextYear = monthNumbers === 11 ? years + 1 : years;
         const firstMondayInNext = getFirstMonday(nextYear, nextMonth);
 
-        let dateeee = new Date(firstMondayInNext);
+        const dateeee = parseYMDToLocalDate(firstMondayInNext);
         dateeee.setDate(dateeee.getDate() - 1);
-        let formattedDate = dateeee.toISOString().split('T')[0];
+        const formattedDate = formatLocalYMD(dateeee);
         setFirstMondayNext(formattedDate);
 
         const daysDiff = daysBetween(firstMondayInCurrent, firstMondayInNext);
@@ -361,7 +385,7 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
         const daysInCurrentMonth = daysInMonth(monthNumbers, years);
         setDaysInMonth(daysInCurrentMonth);
 
-    }, [chkDate, showModal, monthYear, selectLineRef, line, dispatch, monthYearS]);
+    }, [chkDate, showModal, monthYear, selectLineRef, line, pS, dispatch, monthYearS]);
 
     useEffect(() => {
         setChartData(reportChartdata?.report?.data);
@@ -373,11 +397,12 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
 
         function generateLabels(startDate, endDate) {
             let labels = [];
-            const start = new Date(startDate);
-            const end = new Date(endDate);
+            const start = parseYMDToLocalDate(startDate);
+            const end = parseYMDToLocalDate(endDate);
+            if (!start || !end) return labels;
 
             const dayNames = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-            let currentDay = start;
+            const currentDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
             let weekNumber = 1;
 
             function getDayLabel(day) {
@@ -390,10 +415,6 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
                 const dayLabel = getDayLabel(currentDay);
                 let weekLabel = "";
                 let endLabel = "";
-
-                if (dayLabel === "Mo" && currentDay.getDate() !== start.getDate()) {
-                    weekNumber++;
-                }
 
                 if (dayLabel === "Th") {
                     weekLabel = `week${weekNumber++}`;
@@ -617,65 +638,66 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
         }
 
         if (chartData && Array.isArray(chartData) && firstMondayCurrent) {
+            const todayYMD = formatLocalYMD(new Date());
+            const firstMondayDate = parseYMDToLocalDate(firstMondayCurrent);
+            const dayCompleted = labels.map(() => 0);
+            const dayPending = labels.map(() => 0);
+            const dayHasHoliday = labels.map(() => false);
+
             chartData.forEach((ddd) => {
-                let difference;
-                if (ddd.entryFor && firstMondayCurrent) {
-                    const dDate = new Date(ddd.entryFor.split('T')[0] + 'T00:00:00');
-                    const fDate = new Date(firstMondayCurrent.split('T')[0] + 'T00:00:00');
-                    difference = Math.round((dDate - fDate) / (24 * 60 * 60 * 1000));
-                } else {
-                    let dateParts = ddd.entryFor?.split('-');
-                    let day = parseInt(dateParts && dateParts[2]);
-                    let firstParts = firstMondayCurrent.split('-');
-                    let firstday = parseInt(firstParts[2]);
-                    if (parseInt(firstParts[1]) === parseInt(dateParts && dateParts[1])) {
-                        difference = day - firstday;
-                    } else {
-                        difference = (daysInMonth + day) - firstday;
-                    }
-                }
+                const entryYMD = normalizeChartYMD(ddd.entryFor);
+                const dDate = parseYMDToLocalDate(entryYMD);
+                if (!dDate || !firstMondayDate) return;
 
-                const okCount = parseInt(ddd.okCount ?? 0) || 0;
-                const ngCount = parseInt(ddd.ngCount ?? 0) || 0;
-                const pendingCount = parseInt(ddd.pendingCount ?? 0) || 0;
-                const totalItemCount = parseInt(ddd.totalItemCount ?? 0) || 0;
+                const difference = Math.round((dDate - firstMondayDate) / (24 * 60 * 60 * 1000));
+                if (difference < 0 || difference >= labels.length) return;
+
+                const okCount = parseInt(ddd.okCount ?? 0, 10) || 0;
+                const ngCount = parseInt(ddd.ngCount ?? 0, 10) || 0;
+                const totalItemCount = parseInt(ddd.totalItemCount ?? 0, 10) || 0;
                 const totalOkNgCount = okCount + ngCount;
+                const isFutureDay = Boolean(entryYMD && entryYMD > todayYMD);
 
-                if (ddd?.holiday) {
-                    const { maxItemCountss } = chartData.reduce(
-                        (acc, obj) => {
-                            acc.maxItemCountss = Math.max(acc.maxItemCountss, obj.totalItemCount || 0);
-                            return acc;
-                        },
-                        { maxItemCountss: 0 }
-                    );
-
-                    const maxCount = maxItemCountss;
-
-                    if (totalOkNgCount > 0) {
-                        // Work was done on holiday/weekend: display actual work done
-                        const pendingForDay = Math.max(0, totalItemCount - totalOkNgCount);
-                        modifyLabelPending(difference, pendingForDay);
-                        modifypends(difference, pendingForDay);
-                        modifyDataHolidayAtIndex(difference, 0);
-                    } else {
-                        // No work done on holiday: display holiday placeholder bar
-                        modifyLabelPending(difference, 0);
-                        modifypends(difference, pendingCount);
-                        modifyDataHolidayAtIndex(
-                            difference,
-                            typeof maxCount === "number" && maxCount !== -Infinity && maxCount !== 0
-                                ? roundUpToNearest10(maxCount)
-                                : 2
-                        );
-                    }
-                } else {
-                    const pendingForDay = Math.max(0, totalItemCount - totalOkNgCount);
-                    modifyLabelPending(difference, pendingForDay);
-                    modifypends(difference, pendingForDay);
+                // Cap pending at today; do not count future scheduled days or unworked holidays as pending.
+                let pendingForDay = 0;
+                if (!isFutureDay && !(ddd?.holiday && totalOkNgCount === 0)) {
+                    pendingForDay =
+                        ddd.pendingCount !== undefined && ddd.pendingCount !== null
+                            ? (parseInt(ddd.pendingCount, 10) || 0)
+                            : Math.max(0, totalItemCount - totalOkNgCount);
                 }
-                modifyDataAtIndex(difference, totalOkNgCount ? totalOkNgCount : 0);
+
+                dayCompleted[difference] += totalOkNgCount;
+                dayPending[difference] += pendingForDay;
+                if (ddd?.holiday) {
+                    dayHasHoliday[difference] = true;
+                }
             });
+
+            // Compute a single holiday bar height from the summed non-holiday bar totals so
+            // multi-line "All Lines" charts never stack holiday bars N times per line.
+            let maxNonHolidayTotal = 0;
+            for (let i = 0; i < labels.length; i++) {
+                if (!dayHasHoliday[i] || dayCompleted[i] > 0) {
+                    maxNonHolidayTotal = Math.max(maxNonHolidayTotal, dayCompleted[i] + dayPending[i]);
+                }
+            }
+            const holidayPlaceholderHeight =
+                maxNonHolidayTotal > 0 ? roundUpToNearest10(maxNonHolidayTotal) : 2;
+
+            for (let i = 0; i < labels.length; i++) {
+                if (dayHasHoliday[i] && dayCompleted[i] === 0) {
+                    modifyDataAtIndex(i, 0);
+                    modifyLabelPending(i, 0);
+                    modifypends(i, 0);
+                    modifyDataHolidayAtIndex(i, holidayPlaceholderHeight);
+                } else {
+                    modifyDataAtIndex(i, dayCompleted[i]);
+                    modifyLabelPending(i, dayPending[i]);
+                    modifypends(i, dayPending[i]);
+                    modifyDataHolidayAtIndex(i, 0);
+                }
+            }
 
             modifycpends();
         }

@@ -673,7 +673,13 @@ const HolidayCalendarModel = require("../mongoSchema/holidayCalendarModel");
 const { ObjectId } = require("../util/getObjectType");
 const DailyStatusVerificationModel = require("../mongoSchema/dailyStatusVerificationModel");
 const ApiFeatureHead = require("../util/apiFeatureHead");
-const { normalizeYMD, computeLivePendingData } = require("../util/pendingCalculator");
+const {
+  escapeRegex,
+  normalizeYMD,
+  addDaysYMD,
+  buildEntryForMonthQueries,
+  computeLivePendingData,
+} = require("../util/pendingCalculator");
 
 async function getStartDate(month, year) {
   var tDate = new Date(Date.UTC(year, month, 1));
@@ -702,18 +708,30 @@ async function getEndDate(date) {
 }
 
 async function fillHolidays(report) {
+  const startYMD = normalizeYMD(report.startDate);
+  const endYMD = normalizeYMD(report.endDate);
+  const sd = new Date(report.startDate);
+  sd.setUTCDate(sd.getUTCDate() - 1);
   const ed = new Date(report.endDate);
   ed.setUTCDate(ed.getUTCDate() + 1);
   let holidays = await HolidayCalendarModel.find({
+    deleted: { $ne: true },
     date: {
-      $gte: report.startDate,
+      $gte: sd,
       $lte: ed,
     },
   });
 
+  const seenHolidayDates = new Set();
   holidays.forEach((holiday) => {
+    const ymd = normalizeYMD(holiday.date);
+    if (!ymd) return;
+    if (startYMD && ymd < startYMD) return;
+    if (endYMD && ymd > endYMD) return;
+    if (seenHolidayDates.has(ymd)) return;
+    seenHolidayDates.add(ymd);
     report.data.push({
-      entryFor: holiday.date.toISOString().split("T")[0],
+      entryFor: ymd,
       holiday: true,
     });
   });
@@ -736,28 +754,28 @@ function getLineMatchCondition(line) {
   return line;
 }
 
-async function getItemsOKCountByLine(report, pS, line) {
+async function getItemsStatusCountByLine(report, pS, line, results, countField) {
+  const startYMD = normalizeYMD(report.startDate);
+  const endYMD = normalizeYMD(report.endDate);
+  const queryStartYMD = startYMD ? addDaysYMD(startYMD, -1) : startYMD;
+  const queryEndYMD = endYMD ? addDaysYMD(endYMD, 1) : endYMD;
+  const entryForOr = buildEntryForMonthQueries(queryStartYMD, queryEndYMD);
+
   const matchCriteria = {
-    dateEntryFor: { $gte: report.startDate, $lte: report.endDate },
-    result: { $in: ["OK", "ok"] },
+    result: { $in: results },
   };
-  if (pS) matchCriteria.pS = pS;
+  if (pS && String(pS).trim() !== "") {
+    matchCriteria.pS = {
+      $regex: `^${escapeRegex(String(pS).trim())}$`,
+      $options: "i",
+    };
+  }
+  if (entryForOr.length > 0) {
+    matchCriteria.$or = entryForOr;
+  }
 
   const pipeline = [
-    {
-      $addFields: {
-        dateEntryFor: {
-          $dateFromString: {
-            dateString: "$entryFor",
-            onError: null,
-            onNull: null,
-          },
-        },
-      },
-    },
-    {
-      $match: matchCriteria,
-    },
+    { $match: matchCriteria },
     {
       $lookup: {
         from: "checkitems",
@@ -766,9 +784,7 @@ async function getItemsOKCountByLine(report, pS, line) {
         as: "checkItemData",
       },
     },
-    {
-      $unwind: "$checkItemData",
-    },
+    { $unwind: "$checkItemData" },
   ];
 
   if (line) {
@@ -779,108 +795,53 @@ async function getItemsOKCountByLine(report, pS, line) {
     });
   }
 
-  pipeline.push(
-    {
-      $group: {
-        _id: {
-          entryFor: "$entryFor",
-          line: "$checkItemData.line",
-        },
-        items: { $addToSet: "$checkItem" },
+  pipeline.push({
+    $group: {
+      _id: {
+        entryFor: "$entryFor",
+        line: "$checkItemData.line",
       },
+      items: { $addToSet: "$checkItem" },
     },
-    {
-      $project: {
-        _id: 1,
-        count: { $size: "$items" },
-      },
-    }
-  );
+  });
 
   const dailyStatus = await DailyStatus.aggregate(pipeline);
 
+  // Deduplicate checkItems across normalized YMD dates so unpadded / DMY / ISO
+  // entryFor variants on the same day never get dropped or double-counted.
+  const dedupMap = new Map();
   dailyStatus.forEach((task) => {
-    const dateStr = normalizeYMD(task._id.entryFor);
-    if (!dateStr) return;
+    const dateStr = normalizeYMD(task?._id?.entryFor);
+    const lineName = task?._id?.line;
+    if (!dateStr || !lineName || lineName === "undefined") return;
+    if (startYMD && dateStr < startYMD) return;
+    if (endYMD && dateStr > endYMD) return;
+
+    const key = `${dateStr}|${lineName}`;
+    if (!dedupMap.has(key)) {
+      dedupMap.set(key, { entryFor: dateStr, line: lineName, items: new Set() });
+    }
+    const bucket = dedupMap.get(key);
+    (task.items || []).forEach((itemId) => {
+      if (itemId != null) bucket.items.add(String(itemId));
+    });
+  });
+
+  dedupMap.forEach((bucket) => {
     report.data.push({
-      entryFor: dateStr,
-      line: task._id.line,
-      okCount: task.count,
+      entryFor: bucket.entryFor,
+      line: bucket.line,
+      [countField]: bucket.items.size,
     });
   });
 }
 
+async function getItemsOKCountByLine(report, pS, line) {
+  return getItemsStatusCountByLine(report, pS, line, ["OK", "ok", "Ok"], "okCount");
+}
+
 async function getItemsNGCountByLine(report, pS, line) {
-  const matchCriteria = {
-    dateEntryFor: { $gte: report.startDate, $lte: report.endDate },
-    result: { $in: ["NG", "ng"] },
-  };
-  if (pS) matchCriteria.pS = pS;
-
-  const pipeline = [
-    {
-      $addFields: {
-        dateEntryFor: {
-          $dateFromString: {
-            dateString: "$entryFor",
-            onError: null,
-            onNull: null,
-          },
-        },
-      },
-    },
-    {
-      $match: matchCriteria,
-    },
-    {
-      $lookup: {
-        from: "checkitems",
-        localField: "checkItem",
-        foreignField: "_id",
-        as: "checkItemData",
-      },
-    },
-    {
-      $unwind: "$checkItemData",
-    },
-  ];
-
-  if (line) {
-    pipeline.push({
-      $match: {
-        "checkItemData.line": getLineMatchCondition(line),
-      },
-    });
-  }
-  pipeline.push(
-    {
-      $group: {
-        _id: {
-          entryFor: "$entryFor",
-          line: "$checkItemData.line",
-        },
-        items: { $addToSet: "$checkItem" },
-      },
-    },
-    {
-      $project: {
-        _id: 1,
-        count: { $size: "$items" },
-      },
-    }
-  );
-
-  const dailyStatus = await DailyStatus.aggregate(pipeline);
-
-  dailyStatus.forEach((task) => {
-    const dateStr = normalizeYMD(task._id.entryFor);
-    if (!dateStr) return;
-    report.data.push({
-      entryFor: dateStr,
-      line: task._id.line,
-      ngCount: task.count,
-    });
-  });
+  return getItemsStatusCountByLine(report, pS, line, ["NG", "ng", "Ng"], "ngCount");
 }
 
 async function getItemsPendingCountByLine(report, pS, line) {
@@ -960,7 +921,7 @@ function findAndSetDataByLine(dataArray, strDate, line) {
   }
 }
 
-async function refineDataByLine(report, selectedLine) {
+async function refineDataByLine(report, selectedLine, referenceYMD = null) {
   let strDate = null;
   let dataArray = [];
 
@@ -1054,7 +1015,9 @@ async function refineDataByLine(report, selectedLine) {
     return a.line.localeCompare(b.line);
   });
 
-  // Calculate pending and cumulative pending by line live from scheduled - completed
+  // Calculate pending and cumulative pending by line live from scheduled - completed,
+  // capping pending at today so future scheduled dates are not reported as overdue.
+  const todayYMD = referenceYMD || normalizeYMD(new Date());
   const lineCumPending = {};
   dataArray.forEach((o) => {
     if (!o.hasOwnProperty("okCount")) o.okCount = 0;
@@ -1063,8 +1026,11 @@ async function refineDataByLine(report, selectedLine) {
     if (!o.hasOwnProperty("holiday")) o.holiday = false;
 
     const actualDone = o.okCount + o.ngCount;
+    const isFutureDay = Boolean(todayYMD && o.entryFor > todayYMD);
     o.pendingCount =
-      o.holiday && actualDone === 0 ? 0 : Math.max(0, o.totalItemCount - actualDone);
+      isFutureDay || (o.holiday && actualDone === 0)
+        ? 0
+        : Math.max(0, o.totalItemCount - actualDone);
 
     if (!lineCumPending[o.line]) lineCumPending[o.line] = 0;
     lineCumPending[o.line] += o.pendingCount;
@@ -1121,13 +1087,20 @@ async function fillTotalItemsByLine(report, pS, line) {
       w: w,
       m: m,
       y: y,
-      pS: pS,
     };
+    if (pS && String(pS).trim() !== "") {
+      query.pS = {
+        $regex: `^${escapeRegex(String(pS).trim())}$`,
+        $options: "i",
+      };
+    }
     if (line) {
       query.line = line;
     }
 
-    const headObject = new ApiFeatureHead(HeadModel, query).match();
+    const headObject = new ApiFeatureHead(HeadModel, query).match({
+      excludeDailyOnSunday: true,
+    });
     const headCheckList = await headObject.query;
 
     // Group by line
@@ -1172,25 +1145,11 @@ async function fillTotalItemsByLine(report, pS, line) {
   report.data = dataArray;
 }
 
-exports.reportTBMStatus = catchAsyncError(async (req, res, next) => {
-  console.log("TBM STATUS API HIT");
-  var { user, month, year, pS, line } = req.body;
-
+async function buildTbmStatusReport({ month, year, pS, line, asOfDate = null }) {
+  const monthIdx = month - 1;
   let report = {};
 
-  if (year < 2000 || year > 3000) {
-    return next(new ErrorHandler("Year is not in a valid range", 500));
-  }
-
-  if (month < 1 || month > 12) {
-    return next(new ErrorHandler("Month is not in a valid range", 500));
-  } else {
-    month = month - 1;
-  }
-
-  const userObjID = ObjectId(user);
-
-  report.startDate = await getStartDate(month, year);
+  report.startDate = await getStartDate(monthIdx, year);
   report.endDate = await getEndDate(report.startDate);
   report.data = [];
 
@@ -1198,7 +1157,27 @@ exports.reportTBMStatus = catchAsyncError(async (req, res, next) => {
   await getItemsOKCountByLine(report, pS, line);
   await getItemsNGCountByLine(report, pS, line);
   await fillTotalItemsByLine(report, pS, line);
-  await refineDataByLine(report, line);
+  const referenceYMD = asOfDate ? normalizeYMD(asOfDate) : normalizeYMD(new Date());
+  await refineDataByLine(report, line, referenceYMD);
+
+  return report;
+}
+
+exports.buildTbmStatusReport = buildTbmStatusReport;
+
+exports.reportTBMStatus = catchAsyncError(async (req, res, next) => {
+  console.log("TBM STATUS API HIT");
+  var { month, year, pS, line } = req.body;
+
+  if (year < 2000 || year > 3000) {
+    return next(new ErrorHandler("Year is not in a valid range", 500));
+  }
+
+  if (month < 1 || month > 12) {
+    return next(new ErrorHandler("Month is not in a valid range", 500));
+  }
+
+  const report = await buildTbmStatusReport({ month, year, pS, line });
 
   return res.status(200).json({ success: true, report });
 });
