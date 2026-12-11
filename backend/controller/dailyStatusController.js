@@ -11,7 +11,32 @@ const DailyStatusVerificationModel = require("../mongoSchema/dailyStatusVerifica
 const AbnormalityModel = require("../mongoSchema/abnormalityModel");
 const CardRaisedModel = require("../mongoSchema/cardRaisedModel");
 var mongoose = require('mongoose');
-const { normalizeYMD } = require("../util/pendingCalculator");
+const {
+  normalizeYMD,
+  buildCheckItemMatchCriteria,
+  escapeRegex,
+} = require("../util/pendingCalculator");
+
+const VALID_JUDGEMENT_RESULTS = ["OK", "NG", "PASS", "FAIL", "ok", "ng", "pass", "fail"];
+
+const buildEntryForVariants = (ymd) => {
+  if (!ymd) return [];
+  const [yyyy, mm, dd] = ymd.split("-");
+  const mNum = String(Number(mm));
+  const dNum = String(Number(dd));
+  return [
+    ...new Set([
+      `${yyyy}-${mm}-${dd}`,
+      `${yyyy}-${mNum}-${dNum}`,
+      `${dd}-${mm}-${yyyy}`,
+      `${dNum}-${mNum}-${yyyy}`,
+      `${yyyy}/${mm}/${dd}`,
+      `${yyyy}/${mNum}/${dNum}`,
+      `${dd}/${mm}/${yyyy}`,
+      `${dNum}/${mNum}/${yyyy}`,
+    ]),
+  ];
+};
 
 /**
  * Remove only the completed entryFor date from a PendingTask document,
@@ -43,8 +68,18 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
   var { checkItem, result, value, user, entryFor, pS, line, remarks, checkedBy, m_specs } =
     req.body;
 
+  const normalizedResult = String(result || "").trim().toUpperCase();
+  if (!["OK", "NG", "PASS", "FAIL"].includes(normalizedResult)) {
+    return next(new ErrorHandler("Valid judgement result (OK or NG) is required", 400));
+  }
+
   const m_spec = m_specs;
   const cItemId = new ObjectId(checkItem);
+  const cItem = await HeadModel.findOne({ _id: checkItem });
+  if (!cItem) {
+    return next(new ErrorHandler("Check item not found", 404));
+  }
+
   var dailystatusAvailable = await DailyStatusModel.findOne({
     checkItem: cItemId,
     entryFor,
@@ -60,8 +95,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
   if (!dailystatusAvailable) {
     dailystatusAvailable = await DailyStatusModel.create({ checkItem, result, value, user, entryFor, pS, line, remarks, checkedBy, m_specs });
   }
-  const cItem = await HeadModel.findOne({ _id: checkItem });
-  if (result == "OK" || result == "NG") {
+  if (normalizedResult === "OK" || normalizedResult === "NG") {
     if (cItem) {
       const abItem = await AbnormalityModel.findOne({ checkItem: dailystatusAvailable.checkItem });
       if (cItem.tlVerify == true || cItem.glVerify == true || abItem) {
@@ -92,7 +126,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
       validateBeforeSave: false,
     });
 
-    if (result === "OK" || result === "NG") {
+    if (normalizedResult === "OK" || normalizedResult === "NG") {
       await resolvePendingDateForCheckItem(checkItem, entryFor);
     }
 
@@ -113,7 +147,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
     });
 
     const pendingTask =
-      result === "OK" || result === "NG"
+      normalizedResult === "OK" || normalizedResult === "NG"
         ? await resolvePendingDateForCheckItem(checkItem, entryFor)
         : null;
 
@@ -381,37 +415,125 @@ exports.getDailyStatusAll = catchAsyncError(async (req, res, next) => {
 exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
   const { checkItem, byData, result, limit, page, date } = req.query;
 
-  const filter = {};
-
-  if (byData !== "yes" && checkItem && checkItem !== "undefined" && checkItem !== "null") {
-    try {
-      filter.checkItem = ObjectId(checkItem);
-    } catch (err) {
-      console.warn("Invalid checkItem ObjectId in getDailyStatusByCheckItem:", checkItem);
-    }
-  }
-
-  if (result && result !== "All" && result !== "") {
-    filter.result = result;
-  }
-
-  if (date && date !== "undefined" && date !== "") {
-    filter.entryFor = date;
-  }
-
   const limitNum = Math.min(500, Math.max(10, parseInt(limit, 10) || 100));
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const skip = (pageNum - 1) * limitNum;
 
-  // Use _id: -1 for lightning fast sorted retrieval using the native indexed primary key
-  const [dailyStatusAll, totalCount] = await Promise.all([
+  const filter = {};
+  const checkItemMap = new Map();
+
+  if (byData === "yes") {
+    const itemCriteria = buildCheckItemMatchCriteria(req.query);
+    const activeItems = await HeadModel.find(itemCriteria)
+      .select("_id line processNo workDetail cardNo pS rS group")
+      .lean();
+
+    if (!activeItems || activeItems.length === 0) {
+      return res.status(200).json({
+        success: true,
+        total: 0,
+        page: pageNum,
+        totalPages: 0,
+        dailyStatusAll: [],
+      });
+    }
+
+    activeItems.forEach((it) => checkItemMap.set(String(it._id), it));
+    filter.checkItem = { $in: activeItems.map((it) => it._id) };
+  } else {
+    if (
+      !checkItem ||
+      checkItem === "undefined" ||
+      checkItem === "null" ||
+      String(checkItem).trim() === ""
+    ) {
+      return res.status(200).json({
+        success: true,
+        total: 0,
+        page: pageNum,
+        totalPages: 0,
+        dailyStatusAll: [],
+      });
+    }
+
+    let checkItemObjId;
+    try {
+      checkItemObjId = ObjectId(checkItem);
+    } catch (err) {
+      console.warn("Invalid checkItem ObjectId in getDailyStatusByCheckItem:", checkItem);
+      return res.status(200).json({
+        success: true,
+        total: 0,
+        page: pageNum,
+        totalPages: 0,
+        dailyStatusAll: [],
+      });
+    }
+
+    const activeItem = await HeadModel.findOne({
+      _id: checkItemObjId,
+      $or: [{ isDeleted: { $exists: false } }, { isDeleted: false }],
+    })
+      .select("_id line processNo workDetail cardNo pS rS group")
+      .lean();
+
+    if (!activeItem) {
+      return res.status(200).json({
+        success: true,
+        total: 0,
+        page: pageNum,
+        totalPages: 0,
+        dailyStatusAll: [],
+      });
+    }
+
+    checkItemMap.set(String(activeItem._id), activeItem);
+    filter.checkItem = activeItem._id;
+  }
+
+  if (result && result !== "All" && result !== "ALL" && result !== "") {
+    filter.result = {
+      $regex: new RegExp(`^${escapeRegex(String(result).trim())}$`, "i"),
+    };
+  } else {
+    filter.result = { $in: VALID_JUDGEMENT_RESULTS };
+  }
+
+  if (date && date !== "undefined" && date !== "null" && String(date).trim() !== "") {
+    const normalizedDate = normalizeYMD(date);
+    if (normalizedDate) {
+      filter.entryFor = { $in: buildEntryForVariants(normalizedDate) };
+    } else {
+      filter.entryFor = date;
+    }
+  }
+
+  const [rawDailyStatusAll, totalCount] = await Promise.all([
     DailyStatusModel.find(filter)
-      .sort({ _id: -1 })
+      .sort({ checkedAt: -1, _id: -1 })
       .skip(skip)
       .limit(limitNum)
       .lean(),
     DailyStatusModel.countDocuments(filter),
   ]);
+
+  const dailyStatusAll = rawDailyStatusAll.map((doc) => {
+    const ci = checkItemMap.get(String(doc.checkItem));
+    return ci
+      ? {
+          ...doc,
+          checkItemInfo: {
+            line: ci.line,
+            processNo: ci.processNo,
+            workDetail: ci.workDetail,
+            cardNo: ci.cardNo,
+            pS: ci.pS,
+            rS: ci.rS,
+            group: ci.group,
+          },
+        }
+      : doc;
+  });
 
   return res.status(200).json({
     success: true,

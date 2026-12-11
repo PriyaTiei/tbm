@@ -449,6 +449,148 @@ async function runTests() {
   assert.ok(gt30Out.body.pendingTasks.every((t) => t.days >= 30));
   assert.strictEqual(gt30Out.body.pendingTasks.length, 2); // 2 items on Nov 8 (33 days old on Dec 11)
 
+  // 12. Judgement History (getDailyStatusByCheckItem & createDailyStatus validation)
+  const jCheckItems = [
+    { _id: "ci_active_p", line: "General Facility", processNo: "All Area", workDetail: "Roof check", pS: "P", rS: "R", isDeleted: false },
+    { _id: "ci_active_s", line: "General Facility", processNo: "All Area", workDetail: "Street light", pS: "S", rS: "S", isDeleted: false },
+    { _id: "ci_deleted", line: "General Facility", processNo: "All Area", workDetail: "Old item", pS: "P", rS: "R", isDeleted: true },
+  ];
+  const jStatuses = [
+    { _id: "ds1", checkItem: "ci_active_p", entryFor: "2026-12-6", result: "OK", pS: "P", checkedAt: new Date("2026-12-06T10:00:00Z") },
+    { _id: "ds2", checkItem: "ci_active_p", entryFor: "2026-12-7", result: "not judge", pS: "P", checkedAt: new Date("2026-12-07T10:00:00Z") },
+    { _id: "ds3", checkItem: "ci_active_p", entryFor: "2026-12-8", result: "PENDING", pS: "P", checkedAt: new Date("2026-12-08T10:00:00Z") },
+    { _id: "ds4", checkItem: "ci_active_s", entryFor: "2026-12-10", result: "OK", pS: "S", checkedAt: new Date("2026-12-10T10:00:00Z") },
+    { _id: "ds5", checkItem: "ci_deleted", entryFor: "2026-12-06", result: "OK", pS: "P", checkedAt: new Date("2026-12-06T10:00:00Z") },
+  ];
+
+  // Clear cached controller so it loads with new mocks
+  delete require.cache[require.resolve("../controller/dailyStatusController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = {
+    find(criteria) {
+      const matched = jCheckItems.filter((it) => {
+        if (it.isDeleted === true) return false;
+        if (criteria.pS?.$regex && !criteria.pS.$regex.test(it.pS || "")) return false;
+        if (criteria.line && typeof criteria.line === "string" && it.line !== criteria.line) return false;
+        return true;
+      });
+      return {
+        select() {
+          return { lean: async () => matched };
+        },
+      };
+    },
+    findOne(criteria) {
+      const found =
+        jCheckItems.find((it) => it._id === criteria._id && it.isDeleted !== true) || null;
+      return {
+        select() {
+          return { lean: async () => found };
+        },
+        then(resolve, reject) {
+          return Promise.resolve(found).then(resolve, reject);
+        },
+      };
+    },
+  };
+  require.cache[require.resolve("../mongoSchema/dailyStatusModel")].exports = {
+    _matchDocs(filter) {
+      return jStatuses.filter((doc) => {
+        if (filter.checkItem) {
+          if (filter.checkItem.$in) {
+            if (!filter.checkItem.$in.includes(doc.checkItem)) return false;
+          } else if (doc.checkItem !== filter.checkItem) {
+            return false;
+          }
+        }
+        if (filter.result?.$in && !filter.result.$in.includes(doc.result)) return false;
+        if (filter.result?.$regex && !filter.result.$regex.test(doc.result || "")) return false;
+        if (filter.entryFor?.$in && !filter.entryFor.$in.includes(doc.entryFor)) return false;
+        return true;
+      });
+    },
+    find(filter) {
+      const matched = this._matchDocs(filter);
+      return {
+        sort() {
+          return {
+            skip(s) {
+              return {
+                limit(l) {
+                  return { lean: async () => matched.slice(s, s + l) };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+    async countDocuments(filter) {
+      return this._matchDocs(filter).length;
+    },
+  };
+
+  let dailyCtrl2;
+  const origLoad2 = Module._load;
+  Module._load = function patchedLoad2(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad2.apply(this, arguments);
+  };
+  try {
+    dailyCtrl2 = require("../controller/dailyStatusController");
+  } finally {
+    Module._load = origLoad2;
+  }
+
+  // (a) Missing/undefined/deleted checkItem in card mode must return 0 logs (never dump all DB)
+  const missingCiOut = await makeCall(dailyCtrl2.getDailyStatusByCheckItem, {
+    query: { checkItem: "undefined", byData: "no" },
+  });
+  assert.strictEqual(missingCiOut.body.dailyStatusAll.length, 0);
+
+  const deletedCiOut = await makeCall(dailyCtrl2.getDailyStatusByCheckItem, {
+    query: { checkItem: "ci_deleted", byData: "no" },
+  });
+  assert.strictEqual(deletedCiOut.body.dailyStatusAll.length, 0);
+
+  // (b) Card mode excludes 'not judge' and 'PENDING'
+  const cardHistoryOut = await makeCall(dailyCtrl2.getDailyStatusByCheckItem, {
+    query: { checkItem: "ci_active_p", byData: "no" },
+  });
+  assert.strictEqual(cardHistoryOut.body.dailyStatusAll.length, 1);
+  assert.strictEqual(cardHistoryOut.body.dailyStatusAll[0]._id, "ds1");
+
+  // (c) Global mode filters by pS and excludes deleted & non-judged rows
+  const globalPOut = await makeCall(dailyCtrl2.getDailyStatusByCheckItem, {
+    query: { byData: "yes", pS: "P" },
+  });
+  assert.strictEqual(globalPOut.body.dailyStatusAll.length, 1);
+  assert.strictEqual(globalPOut.body.dailyStatusAll[0]._id, "ds1");
+  assert.strictEqual(globalPOut.body.dailyStatusAll[0].checkItemInfo.workDetail, "Roof check");
+
+  // (d) Date filter handles unpadded entryFor ('2026-12-6') when queried as '2026-12-06'
+  const dateMatchOut = await makeCall(dailyCtrl2.getDailyStatusByCheckItem, {
+    query: { byData: "yes", pS: "P", date: "2026-12-06" },
+  });
+  assert.strictEqual(dateMatchOut.body.dailyStatusAll.length, 1);
+  const dateEmptyOut = await makeCall(dailyCtrl2.getDailyStatusByCheckItem, {
+    query: { byData: "yes", pS: "P", date: "2026-12-11" },
+  });
+  assert.strictEqual(dateEmptyOut.body.dailyStatusAll.length, 0);
+
+  // (e) createDailyStatus rejects non-judgement results ('not judge', 'PENDING')
+  let rejectedErr = null;
+  await new Promise((resolve) => {
+    dailyCtrl2.createDailyStatus(
+      { body: { checkItem: "ci_active_p", result: "not judge", entryFor: "2026-12-11" } },
+      {},
+      (err) => {
+        rejectedErr = err;
+        resolve();
+      }
+    );
+  });
+  assert.ok(rejectedErr && rejectedErr.statusCode === 400);
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 
