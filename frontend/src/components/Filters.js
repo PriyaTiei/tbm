@@ -181,11 +181,21 @@ function Filters() {
         params.delete("line");
         changed = true;
       }
-      if (!filters.processNo && params.has("processNo")) {
+      if (filters.processNo) {
+        if (params.get("processNo") !== filters.processNo) {
+          params.set("processNo", filters.processNo);
+          changed = true;
+        }
+      } else if (params.has("processNo")) {
         params.delete("processNo");
         changed = true;
       }
-      if (!filters.cardNo && params.has("cardNo")) {
+      if (filters.cardNo) {
+        if (params.get("cardNo") !== filters.cardNo) {
+          params.set("cardNo", filters.cardNo);
+          changed = true;
+        }
+      } else if (params.has("cardNo")) {
         params.delete("cardNo");
         changed = true;
       }
@@ -642,7 +652,6 @@ function Filters() {
   const selectSubLineHandler = (e) => {
     if (isUtilityOrFacility) {
       dispatch(filterProcessNo(e ? (e.value || "") : ""));
-      dispatch(filterSubLine(e ? e.value : null));
     } else {
       dispatch(filterSubLine(e ? e.value : null));
     }

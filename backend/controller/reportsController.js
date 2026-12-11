@@ -673,6 +673,7 @@ const HolidayCalendarModel = require("../mongoSchema/holidayCalendarModel");
 const { ObjectId } = require("../util/getObjectType");
 const DailyStatusVerificationModel = require("../mongoSchema/dailyStatusVerificationModel");
 const ApiFeatureHead = require("../util/apiFeatureHead");
+const { normalizeYMD, computeLivePendingData } = require("../util/pendingCalculator");
 
 async function getStartDate(month, year) {
   var tDate = new Date(Date.UTC(year, month, 1));
@@ -701,8 +702,8 @@ async function getEndDate(date) {
 }
 
 async function fillHolidays(report) {
-  let ed = report.endDate;
-  ed.setDate(ed.getDate() + 1);
+  const ed = new Date(report.endDate);
+  ed.setUTCDate(ed.getUTCDate() + 1);
   let holidays = await HolidayCalendarModel.find({
     date: {
       $gte: report.startDate,
@@ -799,11 +800,8 @@ async function getItemsOKCountByLine(report, pS, line) {
   const dailyStatus = await DailyStatus.aggregate(pipeline);
 
   dailyStatus.forEach((task) => {
-    let date = new Date(task._id.entryFor);
-    date = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    const dateStr = date.toISOString().split("T")[0];
+    const dateStr = normalizeYMD(task._id.entryFor);
+    if (!dateStr) return;
     report.data.push({
       entryFor: dateStr,
       line: task._id.line,
@@ -875,11 +873,8 @@ async function getItemsNGCountByLine(report, pS, line) {
   const dailyStatus = await DailyStatus.aggregate(pipeline);
 
   dailyStatus.forEach((task) => {
-    let date = new Date(task._id.entryFor);
-    date = new Date(
-      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
-    );
-    const dateStr = date.toISOString().split("T")[0];
+    const dateStr = normalizeYMD(task._id.entryFor);
+    if (!dateStr) return;
     report.data.push({
       entryFor: dateStr,
       line: task._id.line,
@@ -1059,14 +1054,17 @@ async function refineDataByLine(report, selectedLine) {
     return a.line.localeCompare(b.line);
   });
 
-  // Calculate cumulative pending by line
+  // Calculate pending and cumulative pending by line live from scheduled - completed
   const lineCumPending = {};
   dataArray.forEach((o) => {
     if (!o.hasOwnProperty("okCount")) o.okCount = 0;
     if (!o.hasOwnProperty("ngCount")) o.ngCount = 0;
-    if (!o.hasOwnProperty("pendingCount")) o.pendingCount = 0;
     if (!o.hasOwnProperty("totalItemCount")) o.totalItemCount = 0;
     if (!o.hasOwnProperty("holiday")) o.holiday = false;
+
+    const actualDone = o.okCount + o.ngCount;
+    o.pendingCount =
+      o.holiday && actualDone === 0 ? 0 : Math.max(0, o.totalItemCount - actualDone);
 
     if (!lineCumPending[o.line]) lineCumPending[o.line] = 0;
     lineCumPending[o.line] += o.pendingCount;
@@ -1114,10 +1112,10 @@ async function fillTotalItemsByLine(report, pS, line) {
   let dataArray = report.data;
 
   while (tDate <= report.endDate) {
-    let d = tDate.getDay();
-    let w = Math.floor(tDate.getDate() / 7.1) + 1;
-    let m = tDate.getMonth() + 1;
-    let y = tDate.getFullYear();
+    let d = tDate.getUTCDay();
+    let w = Math.floor(tDate.getUTCDate() / 7.1) + 1;
+    let m = tDate.getUTCMonth() + 1;
+    let y = tDate.getUTCFullYear();
     let query = {
       d: d,
       w: w,
@@ -1167,7 +1165,7 @@ async function fillTotalItemsByLine(report, pS, line) {
       }
     });
 
-    tDate.setDate(tDate.getDate() + 1);
+    tDate.setUTCDate(tDate.getUTCDate() + 1);
   }
 
   console.log(dataArray);
@@ -1199,7 +1197,6 @@ exports.reportTBMStatus = catchAsyncError(async (req, res, next) => {
   await fillHolidays(report);
   await getItemsOKCountByLine(report, pS, line);
   await getItemsNGCountByLine(report, pS, line);
-  await getItemsPendingCountByLine(report, pS, line);
   await fillTotalItemsByLine(report, pS, line);
   await refineDataByLine(report, line);
 
@@ -1207,68 +1204,48 @@ exports.reportTBMStatus = catchAsyncError(async (req, res, next) => {
 });
 
 exports.pendingForLesser30Days = catchAsyncError(async (req, res, next) => {
-  const pendingTasks = await PendingTask.aggregate([
-    {
-      $unwind: {
-        path: "$entryDates",
-      },
-    },
-    {
-      $sort: {
-        checkItem: 1,
-        updatedAt: 1,
-      },
-    },
-    {
-      $addFields: {
-        days: {
-          $dateDiff: {
-            startDate: "$entryDates",
-            endDate: "$$NOW",
-            unit: "day",
-          },
-        },
-      },
-    },
-    {
-      $match: {
-        days: { $lte: 30 },
-      },
-    },
-  ]);
+  const result = await computeLivePendingData({
+    CheckItemModel: HeadModel,
+    DailyStatusModel: DailyStatus,
+    query: req.query,
+  });
+  const pendingTasks = [];
+  result.pendingData.forEach((lineObj) => {
+    lineObj.processList.forEach((proc) => {
+      proc.processData.forEach((item) => {
+        if (item.daysOld <= 30) {
+          pendingTasks.push({
+            ...item,
+            line: lineObj.line,
+            days: item.daysOld,
+          });
+        }
+      });
+    });
+  });
   return res.status(200).json({ success: true, pendingTasks });
 });
 
 exports.pendingForGreater30Days = catchAsyncError(async (req, res, next) => {
-  const pendingTasks = await PendingTask.aggregate([
-    {
-      $unwind: {
-        path: "$entryDates",
-      },
-    },
-    {
-      $sort: {
-        checkItem: 1,
-        updatedAt: 1,
-      },
-    },
-    {
-      $addFields: {
-        days: {
-          $dateDiff: {
-            startDate: "$entryDates",
-            endDate: "$$NOW",
-            unit: "day",
-          },
-        },
-      },
-    },
-    {
-      $match: {
-        days: { $gte: 30 },
-      },
-    },
-  ]);
+  const result = await computeLivePendingData({
+    CheckItemModel: HeadModel,
+    DailyStatusModel: DailyStatus,
+    query: req.query,
+  });
+  const pendingTasks = [];
+  result.pendingData.forEach((lineObj) => {
+    lineObj.processList.forEach((proc) => {
+      proc.processData.forEach((item) => {
+        if (item.daysOld >= 30) {
+          pendingTasks.push({
+            ...item,
+            line: lineObj.line,
+            days: item.daysOld,
+          });
+        }
+      });
+    });
+  });
   return res.status(200).json({ success: true, pendingTasks });
 });
 

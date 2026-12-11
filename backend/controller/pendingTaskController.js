@@ -2,10 +2,19 @@ const catchAsyncError = require("../middleware/catchAsyncError");
 const HeadModel = require("../mongoSchema/chekItemModel");
 const DailyStatus = require("../mongoSchema/dailyStatusModel");
 const PendingTask = require("../mongoSchema/pendingTaskModel");
-const ApiFeaturePendingTask = require("../util/apiFeaturePendingTasks");
-const ApiFeatureDailyStatus = require("../util/apiFeatureDailyStatus");
 const ErrorHandler = require("../util/errorHandling");
-const CheckItemModel = require("../mongoSchema/chekItemModel");
+const {
+  normalizeYMD,
+  ymdToParts,
+  addDaysYMD,
+  eachYMDInRange,
+  getMonthStartYMD,
+  calculateDaysOld,
+  computeLivePendingData,
+  isItemScheduledForDate,
+  buildEntryForMonthQueries,
+  buildCheckItemMatchCriteria,
+} = require("../util/pendingCalculator");
 // const { checkout } = require("../Router/pendingTaskRouter");
 
 //original code
@@ -151,139 +160,207 @@ const CheckItemModel = require("../mongoSchema/chekItemModel");
 
 
 exports.generatePendingTaskList = catchAsyncError(async (req, res, next) => {
-  let date;
-  if (req.query.date) {
-    const parts = String(req.query.date).split("-").map(Number);
-    if (parts.length === 3) {
-      date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-    } else {
-      date = new Date(req.query.date);
+  const upToYMD = normalizeYMD(req.query.upToDate);
+  const singleYMD = normalizeYMD(req.query.date);
+
+  if (upToYMD || (!singleYMD && req.query.syncAll === "true")) {
+    const endYMD = upToYMD || normalizeYMD(new Date());
+    const lookbackFloorYMD = addDaysYMD(endYMD, -90);
+    const monthStartYMD = getMonthStartYMD(endYMD);
+
+    const itemCriteria = buildCheckItemMatchCriteria(req.query);
+    const checkItems = await HeadModel.find(itemCriteria).lean();
+    const checkItemIds = checkItems.map((ci) => ci._id);
+
+    const earliestCandidate = lookbackFloorYMD < monthStartYMD ? lookbackFloorYMD : monthStartYMD;
+    const datePartsList = eachYMDInRange(earliestCandidate, endYMD);
+
+    const completedSet = new Set();
+    if (checkItemIds.length > 0) {
+      const entryForOr = buildEntryForMonthQueries(earliestCandidate, endYMD);
+      if (entryForOr.length > 0) {
+        const completedDocs = await DailyStatus.find({
+          checkItem: { $in: checkItemIds },
+          result: { $in: ["OK", "NG", "ok", "ng"] },
+          $or: entryForOr,
+        })
+          .select("checkItem entryFor")
+          .lean();
+        completedDocs.forEach((doc) => {
+          const ymd = normalizeYMD(doc.entryFor);
+          if (ymd) completedSet.add(`${String(doc.checkItem)}|${ymd}`);
+        });
+      }
     }
-  } else {
-    date = new Date();
-    date.setUTCDate(date.getUTCDate() - 1);
+
+    const pendingTaskList = [];
+    const bulkOps = [];
+    const clearedItemIds = [];
+
+    checkItems.forEach((item) => {
+      const itemIdStr = String(item._id);
+      const createdYMD = normalizeYMD(item.createdAt);
+      let startYMD = createdYMD || monthStartYMD;
+      if (startYMD < lookbackFloorYMD) startYMD = lookbackFloorYMD;
+
+      const missedDates = [];
+      for (let i = 0; i < datePartsList.length; i += 1) {
+        const dp = datePartsList[i];
+        if (dp.ymd < startYMD || dp.ymd > endYMD) continue;
+        if (!isItemScheduledForDate(item, dp)) continue;
+        if (completedSet.has(`${itemIdStr}|${dp.ymd}`)) continue;
+
+        missedDates.push(new Date(`${dp.ymd}T00:00:00.000Z`));
+        pendingTaskList.push({
+          checkItem: item._id,
+          line: item.line,
+          processNo: item.processNo,
+          workDetail: item.workDetail,
+          pS: item.pS,
+          rS: item.rS,
+          result: "PENDING",
+          entryDates: [new Date(`${dp.ymd}T00:00:00.000Z`)],
+        });
+      }
+
+      if (missedDates.length > 0) {
+        bulkOps.push({
+          updateOne: {
+            filter: { checkItem: item._id },
+            update: {
+              $set: {
+                checkItem: item._id,
+                line: item.line,
+                processNo: item.processNo,
+                workDetail: item.workDetail,
+                pS: item.pS,
+                rS: item.rS,
+                result: "PENDING",
+                entryDates: missedDates,
+              },
+            },
+            upsert: true,
+          },
+        });
+      } else {
+        clearedItemIds.push(item._id);
+      }
+    });
+
+    await deleteOkTasks();
+    if (clearedItemIds.length > 0) {
+      await PendingTask.deleteMany({ checkItem: { $in: clearedItemIds } });
+    }
+    if (bulkOps.length > 0) {
+      await PendingTask.bulkWrite(bulkOps);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Synced ${pendingTaskList.length} pending items up to ${endYMD}`,
+      count: pendingTaskList.length,
+      pendingTaskList,
+    });
   }
 
-  const year = date.getUTCFullYear();
-  const month = date.getUTCMonth() + 1;
-  const dated = date.getUTCDate();
-  const week = Math.floor(dated / 7.1) + 1;
-  const day = date.getUTCDay();
+  // Single-date generation (preserves backwards-compatible ?date=YYYY-MM-DD or yesterday)
+  const targetYMD =
+    singleYMD || addDaysYMD(normalizeYMD(new Date()), -1);
+  const dp = ymdToParts(targetYMD);
 
-  console.log(`[generatePendingTaskList] Checking date: ${year}-${month}-${dated} (d=${day}, w=${week})`);
+  const checkItems = await HeadModel.find(buildCheckItemMatchCriteria(req.query)).lean();
+  const machineTaskList = checkItems.filter((item) => isItemScheduledForDate(item, dp));
 
-  const pendingTaskObject = new ApiFeaturePendingTask(HeadModel, {
-    d: day,
-    m: month,
-    w: week,
-    y: year,
-  }).match();
-  const dateVariations = [
-    `${year}-${month}-${dated}`,
-    `${year}-${String(month).padStart(2, "0")}-${String(dated).padStart(2, "0")}`,
-    `${dated}-${month}-${year}`,
-    `${String(dated).padStart(2, "0")}-${String(month).padStart(2, "0")}-${year}`
-  ];
-  const machineTaskList = await pendingTaskObject.query;
-  const dailyStatusList = await DailyStatus.find({
-    entryFor: { $in: dateVariations }
-  });
-  
-  // GET EXISTING PENDING TASKS TO PRESERVE entryDates
-  const existingPendingTasks = await PendingTask.find({});
-
-  console.log("dailyStatusLis :", dailyStatusList);
-  console.log(machineTaskList);
+  await deleteOkTasks();
 
   if (machineTaskList.length === 0) {
     return res.status(200).json({
       success: true,
-      message: `No scheduled tasks found for ${year}-${month}-${dated}`,
+      message: `No scheduled tasks found for ${targetYMD}`,
       count: 0,
-      pendingTaskList: []
+      pendingTaskList: [],
     });
   }
 
+  const entryForOr = buildEntryForMonthQueries(targetYMD, targetYMD);
+  const itemIds = machineTaskList.map((t) => t._id);
+  const dailyStatusList = entryForOr.length
+    ? await DailyStatus.find({
+        checkItem: { $in: itemIds },
+        $or: entryForOr,
+      }).lean()
+    : [];
+
+  const statusByItem = new Map();
+  dailyStatusList.forEach((st) => {
+    if (normalizeYMD(st.entryFor) === targetYMD) {
+      statusByItem.set(String(st.checkItem), st);
+    }
+  });
+
+  const existingPendingTasks = await PendingTask.find({
+    checkItem: { $in: itemIds },
+  }).lean();
+  const existingByItem = new Map(
+    existingPendingTasks.map((pt) => [String(pt.checkItem), pt])
+  );
+
   const pendingTaskList = [];
+  const resolvedIds = [];
+
   machineTaskList.forEach((task) => {
-    var newTask = {
+    const taskIdStr = String(task._id);
+    const matchingDailyStatus = statusByItem.get(taskIdStr);
+    const existingPendingTask = existingByItem.get(taskIdStr);
+
+    if (
+      matchingDailyStatus &&
+      ["OK", "NG"].includes(String(matchingDailyStatus.result || "").toUpperCase())
+    ) {
+      resolvedIds.push(task._id);
+      return;
+    }
+
+    const existingDates = Array.isArray(existingPendingTask?.entryDates)
+      ? existingPendingTask.entryDates
+      : [];
+    const seenYMDs = new Set(existingDates.map(normalizeYMD).filter(Boolean));
+    seenYMDs.add(targetYMD);
+    const mergedDates = [...seenYMDs]
+      .sort()
+      .map((ymd) => new Date(`${ymd}T00:00:00.000Z`));
+
+    pendingTaskList.push({
       checkItem: task._id,
       line: task.line,
       processNo: task.processNo,
       workDetail: task.workDetail,
       pS: task.pS,
       result: "PENDING",
-      entryDates: [date], // Start with current date
+      entryDates: mergedDates,
       rS: task.rS,
-    };
-
-    const matchingDailyStatus = dailyStatusList.find(
-      (status) => status.checkItem.toString() === task._id.toString()
-    );
-
-    // Find existing pending task to preserve entryDates
-    const existingPendingTask = existingPendingTasks.find(
-      (existing) => existing.checkItem.toString() === task._id.toString()
-    );
-
-    if (matchingDailyStatus) {
-      newTask.result = matchingDailyStatus.result;
-      
-      if (newTask.result === "PENDING") {
-        // If there's an existing pending task, preserve its entryDates
-        if (existingPendingTask && existingPendingTask.entryDates) {
-          const existingDates = existingPendingTask.entryDates;
-          const allDates = [...existingDates, date];
-          
-          // Remove duplicates by converting to Set and back to Array
-          newTask.entryDates = [...new Set(allDates.map(d => new Date(d).toISOString()))].map(d => new Date(d));
-        }
-      }
-    } else {
-      // No daily status record exists for scheduled day -> unperformed check is PENDING
-      newTask.result = "PENDING";
-      if (existingPendingTask && existingPendingTask.entryDates) {
-        const existingDates = existingPendingTask.entryDates;
-        const allDates = [...existingDates, date];
-        newTask.entryDates = [...new Set(allDates.map(d => new Date(d).toISOString()))].map(d => new Date(d));
-      }
-    }
-    
-    pendingTaskList.push(newTask);
+    });
   });
 
-  const updatedPendingTaskList = pendingTaskList.filter(
-    (task) => task.result === "PENDING"
-  );
+  if (resolvedIds.length > 0) {
+    await PendingTask.deleteMany({ checkItem: { $in: resolvedIds } });
+  }
 
-  const bulkOps = updatedPendingTaskList.map(
-    (task) => (
-      {
-        updateOne: {
-          filter: { checkItem: task.checkItem },
-          update: { $set: task },
-          upsert: true,
-        },
-      }
-    )
-  );
-
-  // Only delete OK and NG tasks, not pending ones
-  await deleteOkTasks();
+  const bulkOps = pendingTaskList.map((task) => ({
+    updateOne: {
+      filter: { checkItem: task.checkItem },
+      update: { $set: task },
+      upsert: true,
+    },
+  }));
 
   if (bulkOps.length > 0) {
-    try {
-      const result = await PendingTask.bulkWrite(bulkOps);
-      console.log(
-        `Updated ${result.modifiedCount} documents and inserted ${result.upsertedCount} documents in the Pending collection`
-      );
-    } catch (err) {
-      console.error("PendingTask bulkWrite error:", err);
-    }
+    await PendingTask.bulkWrite(bulkOps);
   }
 
   return res.status(200).json({
     success: true,
+    count: pendingTaskList.length,
     dailyStatusList,
     pendingTaskList,
   });
@@ -334,321 +411,25 @@ async function deletePendingTasks(pendingTaskList) {
 
 
 
-const IST_OFFSET_MS = 330 * 60 * 1000;
-
-// Normalize query "YYYY-MM-DD" strings or Date/ISO timestamps into IST calendar "YYYY-MM-DD"
-const normalizeYMD = (value) => {
-  if (!value) return null;
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    const match = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    if (match) {
-      const y = Number(match[1]);
-      const m = Number(match[2]);
-      const d = Number(match[3]);
-      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      }
-    }
-  }
-  const dt = value instanceof Date ? value : new Date(value);
-  if (isNaN(dt.getTime())) return null;
-  const ist = new Date(dt.getTime() + IST_OFFSET_MS);
-  const y = ist.getUTCFullYear();
-  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(ist.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-};
-
-const ymdToUtcMs = (ymd) => {
-  if (!ymd) return null;
-  const [y, m, d] = ymd.split("-").map(Number);
-  return Date.UTC(y, m - 1, d);
-};
-
-// Normalize explicit From/To pending list range query params
-const normalizeDateRange = (query = {}) => {
-  let fromYMD = normalizeYMD(query.fromDate);
-  let toYMD = normalizeYMD(query.toDate);
-  if (fromYMD && toYMD && fromYMD > toYMD) {
-    [fromYMD, toYMD] = [toYMD, fromYMD];
-  }
-  return {
-    fromYMD,
-    toYMD,
-    hasRange: Boolean(fromYMD || toYMD),
-  };
-};
-
-// Resolve effective reference calendar date ("YYYY-MM-DD") for overdue age calculation
-const resolveTargetYMD = (query = {}) => {
-  const { toYMD, hasRange } = normalizeDateRange(query);
-  if (toYMD) return toYMD;
-  if (hasRange) {
-    // From-date set without To-date: calculate age up to today instead of header date
-    return normalizeYMD(new Date());
-  }
-  const fromQueryDate = normalizeYMD(query.date);
-  if (fromQueryDate) return fromQueryDate;
-  if (query.y && query.m && query.dt) {
-    const fromParts = normalizeYMD(`${query.y}-${query.m}-${query.dt}`);
-    if (fromParts) return fromParts;
-  }
-  return normalizeYMD(new Date());
-};
-
-// Helper function to calculate overdue calendar days relative to target date
-const calculateDaysOld = (entryDates, targetDateOrYMD, fallbackCreatedAt = null) => {
-  const rawDates =
-    Array.isArray(entryDates) && entryDates.length > 0
-      ? entryDates
-      : fallbackCreatedAt
-      ? [fallbackCreatedAt]
-      : [];
-  const ymds = rawDates.map(normalizeYMD).filter(Boolean);
-  if (ymds.length === 0) return 0;
-
-  const earliestYMD = ymds.reduce((min, ymd) => (ymd < min ? ymd : min), ymds[0]);
-  const refYMD =
-    typeof targetDateOrYMD === "string"
-      ? normalizeYMD(targetDateOrYMD)
-      : normalizeYMD(targetDateOrYMD || new Date());
-
-  const earliestMs = ymdToUtcMs(earliestYMD);
-  const refMs = ymdToUtcMs(refYMD || normalizeYMD(new Date()));
-  const diffDays = Math.round((refMs - earliestMs) / (1000 * 3600 * 24));
-  return Math.max(1, diffDays);
-};
-
-const getTaskEntryYMDs = (task) => {
-  if (Array.isArray(task.entryDates) && task.entryDates.length > 0) {
-    const ymds = task.entryDates.map(normalizeYMD).filter(Boolean);
-    if (ymds.length > 0) return ymds;
-  }
-  if (task.createdAt) {
-    const createdYMD = normalizeYMD(task.createdAt);
-    if (createdYMD) return [createdYMD];
-  }
-  return [];
-};
-
-// Match tasks by explicit [fromDate, toDate] range when provided, otherwise all overdue up to targetDate
-const matchesDateFilter = (task, query = {}) => {
-  if (!task || !task.checkItem) return false;
-
-  const taskYMDs = getTaskEntryYMDs(task);
-  if (taskYMDs.length === 0) return false;
-
-  const { fromYMD, toYMD, hasRange } = normalizeDateRange(query);
-  if (hasRange) {
-    return taskYMDs.some((ymd) => {
-      if (fromYMD && ymd < fromYMD) return false;
-      if (toYMD && ymd > toYMD) return false;
-      return true;
-    });
-  }
-
-  const targetYMD = resolveTargetYMD(query);
-  if (!targetYMD) return true;
-
-  const earliestYMD = taskYMDs.reduce((min, ymd) => (ymd < min ? ymd : min), taskYMDs[0]);
-  return earliestYMD <= targetYMD;
-};
-
 exports.getPendingTaskList = catchAsyncError(async (req, res, next) => {
-  const targetDate = resolveTargetYMD(req.query);
-
   try {
-    // Build basic match criteria
-    let matchCriteria = { result: "PENDING" };
-    
-    // Apply filters from query parameters
-    if (req.query.pS) matchCriteria.pS = req.query.pS;
-    if (req.query.line) {
-      const lineLower = String(req.query.line).toLowerCase().trim();
-      if (lineLower === "assembly" || lineLower === "all assembly") {
-        matchCriteria.line = { $regex: "assembly", $options: "i" };
-      } else if (lineLower === "machining" || lineLower === "all machining") {
-        matchCriteria.line = { $regex: "block|crank|head|cam", $options: "i" };
-      } else if (lineLower === "other lines" || lineLower === "other parts") {
-        matchCriteria.line = { $not: { $regex: "assembly|block|crank|head|cam", $options: "i" } };
-      } else {
-        matchCriteria.line = req.query.line;
-      }
-    }
-    if (req.query.rS) matchCriteria.rS = req.query.rS;
-
-    console.log('Match criteria:', matchCriteria);
-
-    // Get all pending tasks with populated checkItem
-    const allPendingTasks = await PendingTask.find(matchCriteria)
-      .populate('checkItem')
-      .lean(); // Use lean() for better performance
-
-    console.log('Found pending tasks:', allPendingTasks.length);
-
-    // Filter out tasks with null checkItem and apply date/schedule filtering
-    let filteredTasks = allPendingTasks.filter(task => {
-      if (!task.checkItem) {
-        console.log('Warning: Task with null checkItem found:', task._id);
-        return false;
-      }
-      return matchesDateFilter(task, req.query);
+    const result = await computeLivePendingData({
+      CheckItemModel: HeadModel,
+      DailyStatusModel: DailyStatus,
+      query: req.query,
     });
-
-    console.log('Date filtered tasks count:', filteredTasks.length);
-
-    // Get all checkItem IDs for batch lookup of daily status
-    const checkItemIds = filteredTasks.map(task => task.checkItem._id);
-    
-    // Batch fetch latest daily status for all tasks
-    const latestStatuses = {};
-    if (checkItemIds.length > 0) {
-      const dailyStatusDocs = await DailyStatus.aggregate([
-        { $match: { checkItem: { $in: checkItemIds } } },
-        { $sort: { checkItem: 1, updatedAt: -1 } },
-        {
-          $group: {
-            _id: "$checkItem",
-            latestStatus: { $first: "$$ROOT" }
-          }
-        }
-      ]);
-
-      // Create lookup map
-      dailyStatusDocs.forEach(doc => {
-        latestStatuses[doc._id.toString()] = doc.latestStatus;
-      });
-    }
-
-    console.log('Latest statuses found:', Object.keys(latestStatuses).length);
-
-    // Process tasks and group by line and process
-    const lineGroups = {};
-    
-    filteredTasks.forEach(task => {
-      if (!task.checkItem) return;
-      
-      const daysOld = calculateDaysOld(task.entryDates, targetDate, task.createdAt);
-      const checkItemId = task.checkItem._id.toString();
-      const latestStatus = latestStatuses[checkItemId] || null;
-
-      // Extract latest actual values
-      let latestActualValue = "N/A";
-      let lastCompletedDate = "N/A";
-
-      if (latestStatus) {
-        // Get measurement values
-        if (latestStatus.m_spec && latestStatus.m_spec.length > 0) {
-          const values = latestStatus.m_spec
-            .map(spec => spec.m_value)
-            .filter(val => val !== null && val !== undefined && val !== "")
-            .join(", ");
-          latestActualValue = values || "N/A";
-        }
-
-        // Get last completed date
-        if (latestStatus.result === "OK" || latestStatus.result === "NG") {
-          lastCompletedDate = latestStatus.checkedAt || latestStatus.updatedAt || "N/A";
-        }
-      }
-
-      // Initialize line group if not exists
-      if (!lineGroups[task.line]) {
-        lineGroups[task.line] = {};
-      }
-
-      // Initialize process group if not exists
-      if (!lineGroups[task.line][task.processNo]) {
-        lineGroups[task.line][task.processNo] = [];
-      }
-
-      // Add task data with flattened fields (same structure as filtered API)
-      lineGroups[task.line][task.processNo].push({
-        id: task._id,
-        checkItem: task.checkItem,
-        result: task.result,
-        pS: task.pS,
-        rS: task.rS,
-        entryDates: task.entryDates,
-        createdAt: task.createdAt,
-        daysOld: daysOld,
-        workDetail: task.checkItem?.workDetail || "N/A",
-        frequency: task.checkItem?.cycle || "N/A",
-        action: task.checkItem?.action || "N/A",
-        criterion: task.checkItem?.criterion || "N/A",
-        measurement: task.checkItem?.m_spec?.map(spec => 
-          `${spec.m_lable || ''}(${spec.m_unit || ''})`
-        ).join(", ") || "N/A",
-        standardValue: task.checkItem?.criterion || (task.checkItem?.m_spec?.length ? task.checkItem.m_spec.map(spec => spec.m_criteria || "").filter(Boolean).join(", ") : "N/A"),
-        latestActualValue: latestActualValue,
-        lastCompletedDate: lastCompletedDate
-      });
-    });
-
-    // Convert grouped data to expected format
-    const pendingData = [];
-    Object.keys(lineGroups).forEach(line => {
-      const processList = [];
-      
-      Object.keys(lineGroups[line]).forEach(processNo => {
-        processList.push({
-          processNo: processNo,
-          processData: lineGroups[line][processNo]
-        });
-      });
-
-      // Sort processes
-      processList.sort((a, b) => {
-        if (a.processNo < b.processNo) return -1;
-        if (a.processNo > b.processNo) return 1;
-        return 0;
-      });
-
-      // Calculate counts
-      const counts = {};
-      processList.forEach(el => {
-        counts[el.processNo] = el.processData.length;
-      });
-
-      pendingData.push({
-        line: line,
-        processList: processList,
-        counts: counts
-      });
-    });
-
-    // Sort by line
-    pendingData.sort((a, b) => {
-      if (a.line < b.line) return -1;
-      if (a.line > b.line) return 1;
-      return 0;
-    });
-
-    // Calculate counts for compatibility
-    const totalCountBlock = await PendingTask.countDocuments({
-      line: "Block",
-    });
-
-    const totalCountCrank = await PendingTask.countDocuments({
-      line: "Crank",
-    });
-
-    const totalCountHead = await PendingTask.countDocuments({
-      line: "Head",
-    });
-
-    console.log('Final response - pendingData length:', pendingData.length);
 
     return res.status(200).json({
       success: true,
-      pendingData,
-      totalCount: { totalCountBlock, totalCountCrank, totalCountHead },
+      pendingData: result.pendingData,
+      totalCount: result.totalCount,
+      ageSummary: result.ageSummary,
+      totalFiltered: result.totalFiltered,
+      targetDate: result.targetDate,
     });
-
   } catch (error) {
-    console.error('Error in getPendingTaskList:', error);
-    console.error('Error stack:', error.stack);
+    console.error("Error in getPendingTaskList:", error);
+    console.error("Error stack:", error.stack);
     return next(new ErrorHandler(`Failed to fetch pending tasks: ${error.message}`, 500));
   }
 });
@@ -1012,247 +793,30 @@ exports.getPendingTasksByAge = catchAsyncError(async (req, res, next) => {
   if (ageRange) {
     ageRange = String(ageRange).trim();
     // Handle URL decoding where '+' becomes a space ('20 ' -> '20+')
-    if (ageRange === '20' || ageRange === '20 ' || ageRange === '>20') {
-      ageRange = '20+';
+    if (ageRange === "20" || ageRange === "20 " || ageRange === ">20") {
+      ageRange = "20+";
     }
   }
-  const targetDate = resolveTargetYMD(req.query);
-
-  // Helper function to check if task falls within age range
-  const isInAgeRange = (daysOld, range) => {
-    if (!range || range === 'ALL' || range === 'all') return true;
-    const cleanRange = String(range).trim();
-    switch (cleanRange) {
-      case '1-10':
-        return daysOld >= 0 && daysOld <= 10;
-      case '11-20':
-        return daysOld >= 11 && daysOld <= 20;
-      case '20+':
-      case '>20':
-      case '20':
-        return daysOld > 20;
-      default:
-        return true; // If no range specified, return all
-    }
-  };
 
   try {
-    // Build basic match criteria
-    let matchCriteria = { result: "PENDING" };
-    
-    // Apply filters from query parameters
-    if (req.query.pS) matchCriteria.pS = req.query.pS;
-    if (req.query.line) {
-      const lineLower = String(req.query.line).toLowerCase().trim();
-      if (lineLower === "assembly" || lineLower === "all assembly") {
-        matchCriteria.line = { $regex: "assembly", $options: "i" };
-      } else if (lineLower === "machining" || lineLower === "all machining") {
-        matchCriteria.line = { $regex: "block|crank|head|cam", $options: "i" };
-      } else if (lineLower === "other lines" || lineLower === "other parts") {
-        matchCriteria.line = { $not: { $regex: "assembly|block|crank|head|cam", $options: "i" } };
-      } else {
-        matchCriteria.line = req.query.line;
-      }
-    }
-    if (req.query.rS) matchCriteria.rS = req.query.rS;
-
-    console.log('Match criteria:', matchCriteria);
-
-    // Get all pending tasks with populated checkItem
-    const allPendingTasks = await PendingTask.find(matchCriteria)
-      .populate('checkItem')
-      .lean(); // Use lean() for better performance
-
-    console.log('Found pending tasks:', allPendingTasks.length);
-
-    // Filter out tasks with null checkItem and apply date/schedule filtering
-    let dateFilteredTasks = allPendingTasks.filter(task => {
-      if (!task.checkItem) {
-        return false;
-      }
-      return matchesDateFilter(task, req.query);
+    const result = await computeLivePendingData({
+      CheckItemModel: HeadModel,
+      DailyStatusModel: DailyStatus,
+      query: req.query,
+      ageRange,
     });
-
-    console.log('Date filtered tasks in getPendingTasksByAge:', dateFilteredTasks.length);
-
-    // Calculate age summary from date-matching tasks relative to targetDate
-    const ageSummary = {
-      '1-10': 0,
-      '11-20': 0,
-      '20+': 0
-    };
-
-    dateFilteredTasks.forEach(task => {
-      const daysOld = calculateDaysOld(task.entryDates, targetDate, task.createdAt);
-      if (daysOld >= 0 && daysOld <= 10) {
-        ageSummary['1-10']++;
-      } else if (daysOld >= 11 && daysOld <= 20) {
-        ageSummary['11-20']++;
-      } else if (daysOld > 20) {
-        ageSummary['20+']++;
-      }
-    });
-
-    // Filter by age range if specified
-    let filteredTasks = dateFilteredTasks.filter(task => {
-      if (!ageRange) return true;
-      const daysOld = calculateDaysOld(task.entryDates, targetDate, task.createdAt);
-      return isInAgeRange(daysOld, ageRange);
-    });
-
-    console.log('Filtered tasks after removing null checkItems:', filteredTasks.length);
-
-    // Get all checkItem IDs for batch lookup of daily status
-    const checkItemIds = filteredTasks.map(task => task.checkItem._id);
-    
-    // Batch fetch latest daily status for all tasks
-    const latestStatuses = {};
-    if (checkItemIds.length > 0) {
-      const dailyStatusDocs = await DailyStatus.aggregate([
-        { $match: { checkItem: { $in: checkItemIds } } },
-        { $sort: { checkItem: 1, updatedAt: -1 } },
-        {
-          $group: {
-            _id: "$checkItem",
-            latestStatus: { $first: "$$ROOT" }
-          }
-        }
-      ]);
-
-      // Create lookup map
-      dailyStatusDocs.forEach(doc => {
-        latestStatuses[doc._id.toString()] = doc.latestStatus;
-      });
-    }
-
-    console.log('Latest statuses found:', Object.keys(latestStatuses).length);
-
-    // Process tasks and group by line and process
-    const lineGroups = {};
-    
-    filteredTasks.forEach(task => {
-      // Skip if checkItem is null (already filtered above, but double-check)
-      if (!task.checkItem) return;
-      
-      const daysOld = calculateDaysOld(task.entryDates, targetDate, task.createdAt);
-      const checkItemId = task.checkItem._id.toString();
-      const latestStatus = latestStatuses[checkItemId] || null;
-
-      // Extract latest actual values
-      let latestActualValue = "N/A";
-      let lastCompletedDate = "N/A";
-
-      if (latestStatus) {
-        // Get measurement values
-        if (latestStatus.m_spec && latestStatus.m_spec.length > 0) {
-          const values = latestStatus.m_spec
-            .map(spec => spec.m_value)
-            .filter(val => val !== null && val !== undefined && val !== "")
-            .join(", ");
-          latestActualValue = values || "N/A";
-        }
-
-        // Get last completed date
-        if (latestStatus.result === "OK" || latestStatus.result === "NG") {
-          lastCompletedDate = latestStatus.checkedAt || latestStatus.updatedAt || "N/A";
-        }
-      }
-
-      // Initialize line group if not exists
-      if (!lineGroups[task.line]) {
-        lineGroups[task.line] = {};
-      }
-
-      // Initialize process group if not exists
-      if (!lineGroups[task.line][task.processNo]) {
-        lineGroups[task.line][task.processNo] = [];
-      }
-
-      // Add task data
-      lineGroups[task.line][task.processNo].push({
-        id: task._id,
-        checkItem: task.checkItem,
-        result: task.result,
-        pS: task.pS,
-        rS: task.rS,
-        entryDates: task.entryDates,
-        createdAt: task.createdAt,
-        daysOld: daysOld,
-        workDetail: task.checkItem?.workDetail || "N/A",
-        frequency: task.checkItem?.cycle || "N/A",
-        measurement: task.checkItem?.m_spec?.map(spec => 
-          `${spec.m_lable || ''}(${spec.m_unit || ''})`
-        ).join(", ") || "N/A",
-        standardValue: task.checkItem?.m_spec?.map(spec => 
-          spec.m_criteria || ""
-        ).join(", ") || "N/A",
-        latestActualValue: latestActualValue,
-        lastCompletedDate: lastCompletedDate
-      });
-    });
-
-    // Convert grouped data to expected format
-    const pendingData = [];
-    Object.keys(lineGroups).forEach(line => {
-      const processList = [];
-      
-      Object.keys(lineGroups[line]).forEach(processNo => {
-        processList.push({
-          processNo: processNo,
-          processData: lineGroups[line][processNo]
-        });
-      });
-
-      // Sort processes
-      processList.sort((a, b) => {
-        if (a.processNo < b.processNo) return -1;
-        if (a.processNo > b.processNo) return 1;
-        return 0;
-      });
-
-      // Calculate counts
-      const counts = {};
-      processList.forEach(el => {
-        counts[el.processNo] = el.processData.length;
-      });
-
-      pendingData.push({
-        line: line,
-        processList: processList,
-        counts: counts
-      });
-    });
-
-    // Sort by line
-    pendingData.sort((a, b) => {
-      if (a.line < b.line) return -1;
-      if (a.line > b.line) return 1;
-      return 0;
-    });
-
-    // ageSummary already calculated from date-filtered tasks above
-
-    // Calculate total filtered
-    const totalFiltered = pendingData.reduce((total, line) => {
-      return total + line.processList.reduce((lineTotal, process) => {
-        return lineTotal + process.processData.length;
-      }, 0);
-    }, 0);
-
-    console.log('Final response - pendingData length:', pendingData.length);
-    console.log('Total filtered:', totalFiltered);
 
     return res.status(200).json({
       success: true,
-      pendingData: pendingData,
-      ageRange: ageRange || 'all',
-      ageSummary: ageSummary,
-      totalFiltered: totalFiltered
+      pendingData: result.pendingData,
+      ageRange: ageRange || "all",
+      ageSummary: result.ageSummary,
+      totalFiltered: result.totalFiltered,
+      targetDate: result.targetDate,
     });
-
   } catch (error) {
-    console.error('Error in getPendingTasksByAge:', error);
-    console.error('Error stack:', error.stack);
+    console.error("Error in getPendingTasksByAge:", error);
+    console.error("Error stack:", error.stack);
     return next(new ErrorHandler(`Failed to fetch pending tasks by age: ${error.message}`, 500));
   }
 });
