@@ -81,10 +81,9 @@ export default function TbmOverallStatus() {
       const endYear = endD.getFullYear();
       const endMonth = endD.getMonth() + 1;
       const endDay = endD.getDate();
-      const daysInEndMonth = new Date(endYear, endMonth, 0).getDate();
 
       const startOfMonth = `${endYear}-${String(endMonth).padStart(2, "0")}-01`;
-      const endOfMonth = `${endYear}-${String(endMonth).padStart(2, "0")}-${String(daysInEndMonth).padStart(2, "0")}`;
+      const endOfAod = `${endYear}-${String(endMonth).padStart(2, "0")}-${String(endDay).padStart(2, "0")}`;
 
       const lines = isUtilityOrFacility
         ? Array.from(
@@ -102,9 +101,6 @@ export default function TbmOverallStatus() {
         cumPlanAod: 0,
         cumActualAod: 0,
         cumPendingAod: 0,
-        cumPlanMonth: 0,
-        cumActualMonth: 0,
-        cumPendingMonth: 0,
       };
 
       for (const lineName of lines) {
@@ -112,14 +108,12 @@ export default function TbmOverallStatus() {
         let periodActual = 0;
         let cumPlanAod = 0;
         let cumActualAod = 0;
-        let cumPlanMonth = 0;
-        let cumActualMonth = 0;
 
         try {
           const titleLine = lineName.charAt(0).toUpperCase() + lineName.slice(1).toLowerCase();
           const graphRes = await axios.post(`${apiBaseUrl}/dailyStatus/getGraphData`, {
             startDate: startOfMonth,
-            endDate: endOfMonth,
+            endDate: endOfAod,
             pS: department,
             line: titleLine,
           });
@@ -151,24 +145,18 @@ export default function TbmOverallStatus() {
               cumPlanAod += plan;
               cumActualAod += actual;
             }
-            cumPlanMonth += plan;
-            cumActualMonth += actual;
           });
         } catch (lineErr) {
           console.warn(`Fallback error for line ${lineName}:`, lineErr.message);
         }
 
         const cumPendingAod = Math.max(0, cumPlanAod - cumActualAod);
-        const cumPendingMonth = Math.max(0, cumPlanMonth - cumActualMonth);
 
         totals.todaysPlan += periodPlan;
         totals.todaysActual += periodActual;
         totals.cumPlanAod += cumPlanAod;
         totals.cumActualAod += cumActualAod;
         totals.cumPendingAod += cumPendingAod;
-        totals.cumPlanMonth += cumPlanMonth;
-        totals.cumActualMonth += cumActualMonth;
-        totals.cumPendingMonth += cumPendingMonth;
 
         linesData.push({
           line: lineName,
@@ -177,9 +165,6 @@ export default function TbmOverallStatus() {
           cumPlanAod,
           cumActualAod,
           cumPendingAod,
-          cumPlanMonth,
-          cumActualMonth,
-          cumPendingMonth,
         });
       }
 
@@ -251,9 +236,6 @@ export default function TbmOverallStatus() {
           cumPlanAod: acc.cumPlanAod + (row.cumPlanAod || 0),
           cumActualAod: acc.cumActualAod + (row.cumActualAod || 0),
           cumPendingAod: acc.cumPendingAod + (row.cumPendingAod || 0),
-          cumPlanMonth: acc.cumPlanMonth + (row.cumPlanMonth || 0),
-          cumActualMonth: acc.cumActualMonth + (row.cumActualMonth || 0),
-          cumPendingMonth: acc.cumPendingMonth + (row.cumPendingMonth || 0),
         }),
         {
           todaysPlan: 0,
@@ -261,9 +243,6 @@ export default function TbmOverallStatus() {
           cumPlanAod: 0,
           cumActualAod: 0,
           cumPendingAod: 0,
-          cumPlanMonth: 0,
-          cumActualMonth: 0,
-          cumPendingMonth: 0,
         }
       );
     };
@@ -343,9 +322,6 @@ export default function TbmOverallStatus() {
       <td className="cell-num">{row.cumPlanAod}</td>
       <td className="cell-num">{row.cumActualAod}</td>
       <td className="cell-num cell-pending">{row.cumPendingAod}</td>
-      <td className="cell-num">{row.cumPlanMonth}</td>
-      <td className="cell-num">{row.cumActualMonth}</td>
-      <td className="cell-num cell-pending">{row.cumPendingMonth}</td>
     </tr>
   );
 
@@ -372,9 +348,6 @@ export default function TbmOverallStatus() {
         "Cum plan (Aod)",
         "Cum Actual (Aod)",
         "Cum pending (Aod)",
-        "Cum plan- for Month",
-        "Cum Actual for Month",
-        "Cum Pending For month",
       ],
     ];
 
@@ -386,9 +359,6 @@ export default function TbmOverallStatus() {
         row.cumPlanAod,
         row.cumActualAod,
         row.cumPendingAod,
-        row.cumPlanMonth,
-        row.cumActualMonth,
-        row.cumPendingMonth,
       ]);
     });
 
@@ -399,9 +369,6 @@ export default function TbmOverallStatus() {
       computedTotals.cumPlanAod,
       computedTotals.cumActualAod,
       computedTotals.cumPendingAod,
-      computedTotals.cumPlanMonth,
-      computedTotals.cumActualMonth,
-      computedTotals.cumPendingMonth,
     ]);
 
     wsData.push([]);
@@ -595,15 +562,12 @@ export default function TbmOverallStatus() {
         <table className="excel-grid-table">
           <thead>
             <tr>
-              <th rowSpan={2} style={{ width: "16%" }}>{entityLabel}</th>
-              <th colSpan={2} className="header-dark" style={{ width: "20%" }}>
+              <th rowSpan={2} style={{ width: "25%" }}>{entityLabel}</th>
+              <th colSpan={2} className="header-dark" style={{ width: "30%" }}>
                 {isDateRange ? `TARGET (${fromDate} to ${toDate})` : "TODAY'S TARGET"}
               </th>
-              <th colSpan={3} className="header-dark" style={{ width: "32%" }}>
+              <th colSpan={3} className="header-dark" style={{ width: "45%" }}>
                 CUMULATIVE AS OF DATE (AOD)
-              </th>
-              <th colSpan={3} className="header-dark" style={{ width: "32%" }}>
-                CUMULATIVE FULL MONTH HORIZON
               </th>
             </tr>
             <tr>
@@ -612,9 +576,6 @@ export default function TbmOverallStatus() {
               <th>Cum plan (Aod)</th>
               <th>Cum Actual (Aod)</th>
               <th style={{ backgroundColor: "#fce4d6" }}>Cum pending (Aod)</th>
-              <th>Cum plan- for Month</th>
-              <th>Cum Actual for Month</th>
-              <th style={{ backgroundColor: "#fce4d6" }}>Cum Pending For month</th>
             </tr>
           </thead>
           <tbody>
@@ -622,13 +583,13 @@ export default function TbmOverallStatus() {
               <>
                 {effectiveLineFilter === "ALL" && visibleLines.length > 0 && (
                   <tr className="excel-section-header">
-                    <td colSpan={9}>{sectionLabel}</td>
+                    <td colSpan={6}>{sectionLabel}</td>
                   </tr>
                 )}
                 {visibleLines.map((row) => renderMatrixRow(row.line, row))}
                 {!loading && visibleLines.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="text-muted text-center py-2">
+                    <td colSpan={6} className="text-muted text-center py-2">
                       No records found.
                     </td>
                   </tr>
@@ -640,7 +601,7 @@ export default function TbmOverallStatus() {
                 {effectiveLineFilter === "ALL" && machiningLines.length > 0 && (
                   <>
                     <tr className="excel-section-header">
-                      <td colSpan={9}>Machining Lines (3C)</td>
+                      <td colSpan={6}>Machining Lines (3C)</td>
                     </tr>
                     {machiningLines.map((row) => renderMatrixRow(row.line, row))}
                     {renderMatrixRow("SUBTOTAL (3C MACHINING)", machiningTotals, {
@@ -654,7 +615,7 @@ export default function TbmOverallStatus() {
                 {effectiveLineFilter === "ALL" && assemblyLines.length > 0 && (
                   <>
                     <tr className="excel-section-header">
-                      <td colSpan={9}>Assembly Sublines</td>
+                      <td colSpan={6}>Assembly Sublines</td>
                     </tr>
                     {assemblyLines.map((row) => renderMatrixRow(row.line, row))}
                     {renderMatrixRow("SUBTOTAL (ASSEMBLY)", assemblyTotals, {
