@@ -1531,11 +1531,55 @@ exports.getVerifyItems = catchAsyncError(async (req, res, next) => {
   return res.status(200).json({ success: true, dailyItemsWithGlTlVerify });
 });
 
+function resolvePlantContext(queryPlant) {
+  const raw = String(
+    queryPlant || process.env.PLANT || process.env.REACT_APP_PLANT || ""
+  )
+    .toUpperCase()
+    .trim();
+  const dbUpper = String(process.env.DB_NAME || "").toUpperCase();
+  const portStr = String(process.env.PORT || "");
+
+  let plant = "TNGA";
+  if (raw.includes("UTIL") || (!raw && (dbUpper.includes("UTIL") || portStr === "5082"))) {
+    plant = "UTILITY";
+  } else if (
+    raw.includes("FACIL") ||
+    (!raw && (dbUpper.includes("FACIL") || portStr === "5083" || portStr === "5091"))
+  ) {
+    plant = "FACILITY";
+  } else if (raw.includes("GD") || (!raw && (portStr === "5050" || portStr === "5051"))) {
+    plant = "GD";
+  } else if (raw.includes("TNGA")) {
+    plant = "TNGA";
+  }
+
+  const isUtility = plant === "UTILITY";
+  const isFacility = plant === "FACILITY";
+  return {
+    plant,
+    isUtility,
+    isFacility,
+    isUtilityOrFacility: isUtility || isFacility,
+  };
+}
+
+const UTILITY_DEFAULT_LINES = [
+  "66KV SUB STATION",
+  "ENGINE",
+  "COMMON",
+  "GD",
+  "QC",
+  "TNGA",
+  "TNGA/DC",
+];
+
 exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
   const pS = req.query.pS || "P";
   const dateStr = req.query.date;
   const fromDateStr = req.query.fromDate;
   const toDateStr = req.query.toDate;
+  const plantInfo = resolvePlantContext(req.query.plant);
 
   const parseDateString = (str) => {
     if (!str || typeof str !== "string") return null;
@@ -1600,25 +1644,40 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
   const daysInEndMonth = new Date(endYear, endMonth, 0).getDate();
 
   const getNormalizedLine = (name) => {
-    const s = String(name || "").toLowerCase().trim();
-    if (s.includes("assembly")) return String(name || "").toUpperCase().trim();
+    const upper = String(name || "").toUpperCase().trim();
+    if (!upper) return "";
+    // Utility and Facility areas/plants can contain words like "block", so do not collapse them into 3C lines.
+    if (plantInfo.isUtilityOrFacility) {
+      return upper;
+    }
+    const s = upper.toLowerCase();
+    if (s.includes("assembly")) return upper;
     if (s.includes("block")) return "BLOCK";
     if (s.includes("crank")) return "CRANK";
     if (s.includes("head")) return "HEAD";
-    return String(name || "").toUpperCase().trim();
+    return upper;
   };
 
-  // 1. Fetch checkitems for Maintenance (pS: "P") or Service/Prod
+  // 1. Fetch checkitems for Maintenance/Inhouse (pS: "P") or Production/Vendor (pS: "S")
   const checkItems = await HeadModel.find({
-    pS: { $regex: new RegExp(`^${pS}$`, "i") },
+    pS: { $regex: new RegExp(`^${escapeRegex(String(pS).trim())}$`, "i") },
     $or: [{ isDeleted: { $exists: false } }, { isDeleted: false }]
   }).select("_id line processNo cardNo d m w y cycle");
 
   const checkItemMap = new Map();
-  const cardsByLine = { "BLOCK": new Map(), "CRANK": new Map(), "HEAD": new Map() };
+  const seedLines = plantInfo.isUtility
+    ? UTILITY_DEFAULT_LINES
+    : plantInfo.isFacility
+    ? []
+    : ["BLOCK", "CRANK", "HEAD"];
+  const cardsByLine = {};
+  seedLines.forEach((l) => {
+    cardsByLine[l] = new Map();
+  });
 
   checkItems.forEach(ci => {
     const normLine = getNormalizedLine(ci.line);
+    if (!normLine) return;
     if (!cardsByLine[normLine]) {
       cardsByLine[normLine] = new Map();
     }
@@ -1635,12 +1694,12 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
     });
   });
 
-  const linesToProcess = ["BLOCK", "CRANK", "HEAD"];
-  Object.keys(cardsByLine).forEach(l => {
-    if (!linesToProcess.includes(l)) {
-      linesToProcess.push(l);
-    }
-  });
+  const linesToProcess = [...seedLines];
+  const extraLines = Object.keys(cardsByLine).filter((l) => !linesToProcess.includes(l));
+  if (plantInfo.isUtilityOrFacility) {
+    extraLines.sort((a, b) => a.localeCompare(b));
+  }
+  extraLines.forEach((l) => linesToProcess.push(l));
 
   // Helper: check if a checkitem is scheduled for a given date
   const isItemScheduledForDate = (it, dateObj) => {
@@ -1868,12 +1927,16 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
 
   return res.status(200).json({
     success: true,
+    plant: plantInfo.plant,
     date: formattedSelectedDate,
     fromDate: formattedFromDate,
     toDate: formattedToDate,
     isRange: isDateRange,
     pS: pS,
-    departmentName: pS === "P" ? "Maintenance (TBM)" : "Production (Smile Card)",
+    departmentName:
+      String(pS).toUpperCase() === "P"
+        ? (plantInfo.isUtilityOrFacility ? "Inhouse" : "Maintenance (TBM)")
+        : (plantInfo.isUtilityOrFacility ? "Vendor" : "Production (Smile Card)"),
     lines: linesData,
     total: totals,
     todaysTbmStatus: todaysTbmStatus
