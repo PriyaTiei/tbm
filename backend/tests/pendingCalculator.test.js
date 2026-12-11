@@ -591,6 +591,278 @@ async function runTests() {
   });
   assert.ok(rejectedErr && rejectedErr.statusCode === 400);
 
+  // 13. Monthly Performance Chart (reportTBMStatus / buildTbmStatusReport) & Sunday d=9999 rules
+  const matchFilterDoc = (doc, crit = {}) => {
+    for (const [k, v] of Object.entries(crit)) {
+      if (k === "$or") {
+        if (!v.some((sub) => matchFilterDoc(doc, sub))) return false;
+      } else if (k === "isDeleted") {
+        if (v && typeof v === "object" && v.$exists === false) {
+          if (Object.prototype.hasOwnProperty.call(doc, "isDeleted")) return false;
+        } else if (doc.isDeleted !== v) {
+          return false;
+        }
+      } else if (v && typeof v === "object" && !Array.isArray(v)) {
+        const docVal = doc[k];
+        if (v.$in) {
+          const arrVal = Array.isArray(docVal) ? docVal : [docVal];
+          const inUpper = v.$in.map((x) => (typeof x === "string" ? x : x));
+          if (!arrVal.some((dv) => inUpper.includes(dv))) return false;
+        }
+        if (v.$regex) {
+          const re = v.$regex instanceof RegExp ? v.$regex : new RegExp(v.$regex, v.$options || "");
+          if (!re.test(String(docVal || ""))) return false;
+        }
+        if (v.$not && v.$not.$regex) {
+          const re = v.$not.$regex instanceof RegExp ? v.$not.$regex : new RegExp(v.$not.$regex, v.$not.$options || "");
+          if (re.test(String(docVal || ""))) return false;
+        }
+      } else if (doc[k] !== v) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const chartCheckItems = [
+    {
+      _id: "c_daily_s",
+      line: "LineA",
+      processNo: "OP10",
+      workDetail: "Daily inspection",
+      pS: "S",
+      rS: "S",
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [9999],
+      isDeleted: false,
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    },
+    {
+      _id: "c_daily_s_2",
+      line: "LineA",
+      processNo: "OP20",
+      workDetail: "Daily inspection 2",
+      pS: "S",
+      rS: "S",
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [9999],
+      isDeleted: false,
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    },
+    {
+      _id: "c_sun_s",
+      line: "LineA",
+      processNo: "OP30",
+      workDetail: "Explicit Sunday check",
+      pS: "S",
+      rS: "S",
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [7],
+      isDeleted: false,
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    },
+  ];
+
+  // Ensure computeLivePendingData also skips d:[9999] on Sunday while keeping d:[7]
+  const liveDailyPendingDec = await computeLivePendingData({
+    CheckItemModel: makeMockCheckItemModel(chartCheckItems),
+    DailyStatusModel: EmptyDailyStatus,
+    query: { pS: "S", fromDate: "2026-12-06", toDate: "2026-12-07" },
+  });
+  // Dec 6 (Sunday): only c_sun_s (1 item). Dec 7 (Monday): c_daily_s + c_daily_s_2 (2 items). Total = 3.
+  assert.strictEqual(liveDailyPendingDec.totalFiltered, 3);
+
+  const chartStatuses = [
+    // Unpadded Dec 7 OK (c_daily_s) + duplicate format DD-MM-YYYY for same item (must deduplicate to 1 OK)
+    { _id: "cs1", checkItem: "c_daily_s", entryFor: "2026-12-7", result: "OK", pS: "S" },
+    { _id: "cs2", checkItem: "c_daily_s", entryFor: "07-12-2026", result: "ok", pS: "s" },
+    // Unpadded Dec 8 NG
+    { _id: "cs3", checkItem: "c_daily_s_2", entryFor: "2026-12-8", result: "NG", pS: "S" },
+    // DMY Dec 9 OK
+    { _id: "cs4", checkItem: "c_daily_s", entryFor: "09-12-2026", result: "OK", pS: "S" },
+    // Non-judged statuses on Dec 11 must NOT count as completed
+    { _id: "cs5", checkItem: "c_daily_s", entryFor: "2026-12-11", result: "not judge", pS: "S" },
+    { _id: "cs6", checkItem: "c_daily_s_2", entryFor: "2026-12-11", result: "PENDING", pS: "S" },
+  ];
+
+  const chartHolidays = [
+    // IST midnight for Dec 10 (2026-12-09T18:30:00Z -> 2026-12-10 IST)
+    { date: new Date("2026-12-09T18:30:00.000Z"), deleted: false },
+    // Soft-deleted holiday on Dec 11 must be ignored
+    { date: new Date("2026-12-11T00:00:00.000Z"), deleted: true },
+  ];
+
+  const makeReportCheckItemModel = (items) => ({
+    async aggregate(pipeline) {
+      const matchStage = pipeline.find((s) => s.$match)?.$match || {};
+      const matched = items.filter((it) => matchFilterDoc(it, matchStage));
+      const grouped = new Map();
+      matched.forEach((it) => {
+        if (!grouped.has(it.line)) grouped.set(it.line, []);
+        grouped.get(it.line).push(it.processNo);
+      });
+      return [...grouped.entries()].map(([line, processList]) => ({
+        _id: { line },
+        processList,
+      }));
+    },
+  });
+
+  const makeReportDailyStatusModel = (statuses, items) => ({
+    async aggregate(pipeline) {
+      let rows = statuses.map((st) => ({ ...st }));
+      const itemMap = new Map(items.map((it) => [String(it._id), it]));
+
+      for (const stage of pipeline) {
+        if (stage.$match) {
+          rows = rows.filter((r) => {
+            if (r.checkItemData) {
+              const flattened = { ...r };
+              Object.keys(stage.$match).forEach((k) => {
+                if (k.startsWith("checkItemData.")) {
+                  flattened[k] = r.checkItemData[k.slice("checkItemData.".length)];
+                }
+              });
+              return matchFilterDoc(flattened, stage.$match);
+            }
+            return matchFilterDoc(r, stage.$match);
+          });
+        } else if (stage.$lookup) {
+          rows = rows.map((r) => ({
+            ...r,
+            checkItemData: itemMap.has(String(r.checkItem)) ? [itemMap.get(String(r.checkItem))] : [],
+          }));
+        } else if (stage.$unwind) {
+          const next = [];
+          rows.forEach((r) => {
+            (r.checkItemData || []).forEach((ci) => next.push({ ...r, checkItemData: ci }));
+          });
+          rows = next;
+        } else if (stage.$group) {
+          const grouped = new Map();
+          rows.forEach((r) => {
+            const eFor = r.entryFor;
+            const line = r.checkItemData?.line;
+            const key = `${eFor}|${line}`;
+            if (!grouped.has(key)) {
+              grouped.set(key, { _id: { entryFor: eFor, line }, itemSet: new Set() });
+            }
+            grouped.get(key).itemSet.add(r.checkItem);
+          });
+          rows = [...grouped.values()].map((g) => ({
+            _id: g._id,
+            items: [...g.itemSet],
+          }));
+        }
+      }
+      return rows;
+    },
+  });
+
+  delete require.cache[require.resolve("../util/apiFeatureHead")];
+  delete require.cache[require.resolve("../controller/reportsController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = makeReportCheckItemModel(chartCheckItems);
+  require.cache[require.resolve("../mongoSchema/dailyStatusModel")].exports = makeReportDailyStatusModel(chartStatuses, chartCheckItems);
+  require.cache[require.resolve("../mongoSchema/holidayCalendarModel")].exports = {
+    async find(query) {
+      return chartHolidays.filter((h) => {
+        if (query.deleted?.$ne === true && h.deleted === true) return false;
+        if (query.date?.$gte && h.date < query.date.$gte) return false;
+        if (query.date?.$lte && h.date > query.date.$lte) return false;
+        return true;
+      });
+    },
+  };
+
+  let reportsCtrl2;
+  const origLoad3 = Module._load;
+  Module._load = function patchedLoad3(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad3.apply(this, arguments);
+  };
+  try {
+    reportsCtrl2 = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad3;
+  }
+
+  const decReport = await reportsCtrl2.buildTbmStatusReport({
+    month: 12,
+    year: 2026,
+    pS: "S",
+    asOfDate: "2026-12-11",
+  });
+  assert.strictEqual(decReport.data.length, 28); // Dec 7 .. Jan 3
+  const byDate = new Map(decReport.data.map((d) => [d.entryFor, d]));
+
+  // Dec 7: 2 scheduled, 1 OK (deduped across unpadded + DMY), 1 pending
+  assert.strictEqual(byDate.get("2026-12-07").okCount, 1);
+  assert.strictEqual(byDate.get("2026-12-07").pendingCount, 1);
+  // Dec 8: 2 scheduled, 1 NG, 1 pending
+  assert.strictEqual(byDate.get("2026-12-08").ngCount, 1);
+  assert.strictEqual(byDate.get("2026-12-08").pendingCount, 1);
+  // Dec 9: 2 scheduled, 1 OK (DMY), 1 pending
+  assert.strictEqual(byDate.get("2026-12-09").okCount, 1);
+  assert.strictEqual(byDate.get("2026-12-09").pendingCount, 1);
+  // Dec 10: Active holiday (IST normalized) -> holiday: true, pendingCount: 0
+  assert.strictEqual(byDate.get("2026-12-10").holiday, true);
+  assert.strictEqual(byDate.get("2026-12-10").pendingCount, 0);
+  // Dec 11: Deleted holiday ignored, non-judged statuses ignored -> 2 pending, cumPendingCount = 5
+  assert.strictEqual(byDate.get("2026-12-11").holiday, false);
+  assert.strictEqual(byDate.get("2026-12-11").okCount, 0);
+  assert.strictEqual(byDate.get("2026-12-11").ngCount, 0);
+  assert.strictEqual(byDate.get("2026-12-11").pendingCount, 2);
+  assert.strictEqual(byDate.get("2026-12-11").cumPendingCount, 5);
+  // Future dates Dec 12..Jan 3: pendingCount = 0 and cumPendingCount stays capped at 5
+  assert.strictEqual(byDate.get("2026-12-12").pendingCount, 0);
+  assert.strictEqual(byDate.get("2026-12-13").totalItemCount, 1); // Only explicit d:[7], d:[9999] skipped on Sunday
+  assert.strictEqual(byDate.get("2026-12-13").pendingCount, 0);
+  assert.strictEqual(byDate.get("2026-12-20").totalItemCount, 1);
+  assert.strictEqual(byDate.get("2027-01-03").pendingCount, 0);
+  assert.strictEqual(byDate.get("2027-01-03").cumPendingCount, 5);
+
+  // Facility ground truth: explicit d:[7] Sunday items still give 39 on Nov 2..Dec 6 chart
+  delete require.cache[require.resolve("../controller/reportsController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = makeReportCheckItemModel(facilityItems);
+  require.cache[require.resolve("../mongoSchema/dailyStatusModel")].exports = makeReportDailyStatusModel([], facilityItems);
+  require.cache[require.resolve("../mongoSchema/holidayCalendarModel")].exports = {
+    async find() {
+      return [];
+    },
+  };
+  let reportsCtrlFacility;
+  const origLoad4 = Module._load;
+  Module._load = function patchedLoad4(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad4.apply(this, arguments);
+  };
+  try {
+    reportsCtrlFacility = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad4;
+  }
+
+  const novFacilityReport = await reportsCtrlFacility.buildTbmStatusReport({
+    month: 11,
+    year: 2026,
+    pS: "P",
+    asOfDate: "2026-12-11",
+  });
+  const totalNovFacilityPending = novFacilityReport.data.reduce((s, d) => s + d.pendingCount, 0);
+  assert.strictEqual(totalNovFacilityPending, 39, "Facility Nov chart total pending must equal 39");
+
+  const apiRes = await makeCall(reportsCtrlFacility.reportTBMStatus, {
+    body: { month: 11, year: 2026, pS: "P" },
+  });
+  assert.strictEqual(apiRes.statusCode, 200);
+  assert.strictEqual(apiRes.body.success, true);
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 
