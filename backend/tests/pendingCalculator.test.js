@@ -991,6 +991,122 @@ async function runTests() {
     ["BLOCK", "CRANK", "HEAD", "ASSEMBLY"]
   );
 
+  // 15. TBM Dashboard date-filter alignment: Today's Target stays Today; Filtered Status/Pending follows From..To + Holidays
+  const rangeItems = [
+    { _id: "r1", line: "Block Line", processNo: "OP1", pS: "P", y: [9999], m: [9999], w: [9999], d: [9999] },
+    { _id: "r2", line: "Block Line", processNo: "OP2", pS: "P", y: [9999], m: [9999], w: [9999], d: [9999] },
+  ];
+  const rangeStatuses = [
+    // Completed 1 check on Dec 8, and 1 check on Today (Dec 11)
+    { _id: "rs1", checkItem: "r1", entryFor: "2026-12-8", result: "OK", pS: "P" },
+    { _id: "rs2", checkItem: "r1", entryFor: "2026-12-11", result: "OK", pS: "P" },
+  ];
+  const rangeHolidays = [
+    // Dec 10 is an active holiday; Dec 9 deleted holiday ignored
+    { date: new Date("2026-12-10T00:00:00.000Z"), deleted: false },
+    { date: new Date("2026-12-09T00:00:00.000Z"), deleted: true },
+  ];
+
+  delete require.cache[require.resolve("../controller/reportsController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = makeOverallCheckItemModel(rangeItems);
+  require.cache[require.resolve("../mongoSchema/dailyStatusModel")].exports = {
+    find(query) {
+      const orRegexes = (query.$or || []).map((c) => c.entryFor?.$regex).filter(Boolean);
+      const matched = rangeStatuses.filter((st) => {
+        if (query.pS?.$regex && !query.pS.$regex.test(st.pS || "")) return false;
+        if (query.result?.$in && !query.result.$in.includes(st.result)) return false;
+        if (orRegexes.length > 0 && !orRegexes.some((re) => re.test(String(st.entryFor || "")))) {
+          return false;
+        }
+        return true;
+      });
+      return { select: async () => matched };
+    },
+  };
+  require.cache[require.resolve("../mongoSchema/holidayCalendarModel")].exports = {
+    async find(query) {
+      return rangeHolidays.filter((h) => {
+        if (query.deleted?.$ne === true && h.deleted === true) return false;
+        if (query.date?.$gte && h.date < query.date.$gte) return false;
+        if (query.date?.$lte && h.date > query.date.$lte) return false;
+        return true;
+      });
+    },
+  };
+
+  let reportsCtrlRange;
+  const origLoad8 = Module._load;
+  Module._load = function patchedLoad8(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad8.apply(this, arguments);
+  };
+  try {
+    reportsCtrlRange = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad8;
+  }
+
+  // (a) Selected "Today" (2026-12-11 .. 2026-12-11): Pending must be ONLY today's (2 - 1 = 1), NOT Dec 1..11
+  const todayOnlyRes = await reportsCtrlRange.buildTbmOverallStatus({
+    fromDate: "2026-12-11",
+    toDate: "2026-12-11",
+    pS: "P",
+    plant: "GD",
+    asOfDate: "2026-12-11",
+  });
+  const blockTodayOnly = todayOnlyRes.lines.find((l) => l.line === "BLOCK");
+  assert.strictEqual(todayOnlyRes.todayDate, "2026-12-11");
+  assert.strictEqual(blockTodayOnly.todaysPlan, 2);
+  assert.strictEqual(blockTodayOnly.todaysActual, 1);
+  assert.strictEqual(blockTodayOnly.cumPlanAod, 2);
+  assert.strictEqual(blockTodayOnly.cumActualAod, 1);
+  assert.strictEqual(blockTodayOnly.cumPendingAod, 1);
+
+  // (b) Selected "This Month" (2026-12-01 .. 2026-12-11):
+  // Dec 1..11 = 11 days - Dec 6 (Sun) - Dec 10 (Holiday) = 9 working days * 2 = 18 plan; 2 actual (Dec 8, Dec 11) -> 16 pending.
+  // Today's Target stays Today (2 plan, 1 actual)!
+  const monthToDateRes = await reportsCtrlRange.buildTbmOverallStatus({
+    fromDate: "2026-12-01",
+    toDate: "2026-12-11",
+    pS: "P",
+    plant: "GD",
+    asOfDate: "2026-12-11",
+  });
+  const blockMtd = monthToDateRes.lines.find((l) => l.line === "BLOCK");
+  assert.strictEqual(blockMtd.todaysPlan, 2);
+  assert.strictEqual(blockMtd.todaysActual, 1);
+  assert.strictEqual(blockMtd.cumPlanAod, 18);
+  assert.strictEqual(blockMtd.cumActualAod, 2);
+  assert.strictEqual(blockMtd.cumPendingAod, 16);
+
+  // (c) Selected past range (2026-12-07 .. 2026-12-10) on Dec 11:
+  // Today's Target still shows Dec 11 (2 plan, 1 actual); Filtered range shows Dec 7,8,9 working days (6 plan, Dec 10 holiday=0) - 1 actual = 5 pending!
+  const pastRangeRes = await reportsCtrlRange.buildTbmOverallStatus({
+    fromDate: "2026-12-07",
+    toDate: "2026-12-10",
+    pS: "P",
+    plant: "GD",
+    asOfDate: "2026-12-11",
+  });
+  const blockPastRange = pastRangeRes.lines.find((l) => l.line === "BLOCK");
+  assert.strictEqual(blockPastRange.todaysPlan, 2);
+  assert.strictEqual(blockPastRange.todaysActual, 1);
+  assert.strictEqual(blockPastRange.cumPlanAod, 6);
+  assert.strictEqual(blockPastRange.cumActualAod, 1);
+  assert.strictEqual(blockPastRange.cumPendingAod, 5);
+
+  // (d) Range extending into future (2026-12-11 .. 2026-12-15 on asOfDate 2026-12-11):
+  // Future days Dec 12..15 must NOT count toward Pending (Pending remains Dec 11 only = 1)
+  const futureMixRes = await reportsCtrlRange.buildTbmOverallStatus({
+    fromDate: "2026-12-11",
+    toDate: "2026-12-15",
+    pS: "P",
+    plant: "GD",
+    asOfDate: "2026-12-11",
+  });
+  const blockFutureMix = futureMixRes.lines.find((l) => l.line === "BLOCK");
+  assert.strictEqual(blockFutureMix.cumPendingAod, 1);
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 
