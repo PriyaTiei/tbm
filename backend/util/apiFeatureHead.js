@@ -74,7 +74,7 @@ class ApiFeatureHead {
     return this;
   }
 
-  match() {
+  match(options = {}) {
     let newQueryStr = { ...this.queryStr };
     const removeItems = ["dept", "page", "limit"];
     removeItems.forEach((item) => delete newQueryStr[item]);
@@ -82,9 +82,16 @@ class ApiFeatureHead {
 
     if (newQueryStr.d !== undefined && newQueryStr.d !== null && newQueryStr.d !== "") {
       const dNum = Number(newQueryStr.d);
-      const dArr = [9999, dNum];
-      if (dNum === 0 && !dArr.includes(7)) dArr.push(7);
-      if (dNum === 7 && !dArr.includes(0)) dArr.push(0);
+      const isSunday = dNum === 0 || dNum === 7;
+      let dArr;
+      if (options.excludeDailyOnSunday && isSunday) {
+        // Daily/wildcard (9999) items do not apply on Sundays unless Sunday (0 or 7) is explicit.
+        dArr = [0, 7];
+      } else {
+        dArr = [9999, dNum];
+        if (dNum === 0 && !dArr.includes(7)) dArr.push(7);
+        if (dNum === 7 && !dArr.includes(0)) dArr.push(0);
+      }
       newQueryStr = { ...newQueryStr, d: { $in: dArr } };
     }
 
