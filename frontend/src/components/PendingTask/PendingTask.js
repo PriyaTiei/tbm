@@ -1464,27 +1464,6 @@ function buildExcelRowsFromData(data, dateContext = {}) {
                   </strong>
                 </button>
               </div>
-
-              {/* Clarify Station Cards vs Individual Pending Items */}
-              {displayData && (
-                <div className="d-none d-md-flex align-items-center text-muted small border-start ps-3 ms-1" style={{ fontSize: "0.82rem" }}>
-                  <i className="bi bi-info-circle me-1 text-primary"></i>
-                  <span>
-                    {fromDateStr && toDateStr ? (
-                      <>From <strong>{fromDateStr}</strong> to <strong>{toDateStr}</strong></>
-                    ) : fromDateStr ? (
-                      <>From <strong>{fromDateStr}</strong> onwards</>
-                    ) : toDateStr ? (
-                      <>Up to <strong>{toDateStr}</strong></>
-                    ) : (
-                      <>Up to <strong>{dateStr || "Today"}</strong></>
-                    )}{" "}
-                    · Showing{" "}
-                    <strong>{displayData.reduce((acc, l) => acc + (l.processList || []).length, 0)}</strong> Cards&nbsp;
-                    (<strong>{displayData.reduce((acc, l) => acc + (l.processList || []).reduce((pAcc, p) => pAcc + (p.processData || []).length, 0), 0)}</strong> Pending Items)
-                  </span>
-                </div>
-              )}
             </div>
 
             <div className="d-flex align-items-center gap-2">
