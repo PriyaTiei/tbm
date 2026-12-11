@@ -73,17 +73,11 @@ export default function TbmOverallStatus() {
 
     // Client-side fallback
     try {
-      const startParts = fromDate.split(/[-/]/).map(Number);
-      const endParts = toDate.split(/[-/]/).map(Number);
-      const startD = new Date(startParts[0], startParts[1] - 1, startParts[2]);
-      const endD = new Date(endParts[0], endParts[1] - 1, endParts[2]);
-
-      const endYear = endD.getFullYear();
-      const endMonth = endD.getMonth() + 1;
-      const endDay = endD.getDate();
-
-      const startOfMonth = `${endYear}-${String(endMonth).padStart(2, "0")}-01`;
-      const endOfAod = `${endYear}-${String(endMonth).padStart(2, "0")}-${String(endDay).padStart(2, "0")}`;
+      const actualTodayStr = getTodayStr();
+      const rangeStart = fromDate <= toDate ? fromDate : toDate;
+      const rangeEnd = fromDate <= toDate ? toDate : fromDate;
+      const fetchStart = rangeStart < actualTodayStr ? rangeStart : actualTodayStr;
+      const fetchEnd = rangeEnd > actualTodayStr ? rangeEnd : actualTodayStr;
 
       const lines = isUtilityOrFacility
         ? Array.from(
@@ -103,17 +97,27 @@ export default function TbmOverallStatus() {
         cumPendingAod: 0,
       };
 
+      const normalizeEntryYMD = (rawDate) => {
+        if (!rawDate) return "";
+        const parts = String(rawDate).trim().split("T")[0].split(/[-/]/).map(Number);
+        if (parts.length < 3 || parts.some(isNaN)) return "";
+        const [y, m, d] = parts[0] > 1000 ? [parts[0], parts[1], parts[2]] : [parts[2], parts[1], parts[0]];
+        return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      };
+
       for (const lineName of lines) {
-        let periodPlan = 0;
-        let periodActual = 0;
+        let todaysPlan = 0;
+        let todaysActual = 0;
         let cumPlanAod = 0;
         let cumActualAod = 0;
+        let pendingPlan = 0;
+        let pendingActual = 0;
 
         try {
           const titleLine = lineName.charAt(0).toUpperCase() + lineName.slice(1).toLowerCase();
           const graphRes = await axios.post(`${apiBaseUrl}/dailyStatus/getGraphData`, {
-            startDate: startOfMonth,
-            endDate: endOfAod,
+            startDate: fetchStart,
+            endDate: fetchEnd,
             pS: department,
             line: titleLine,
           });
@@ -125,59 +129,55 @@ export default function TbmOverallStatus() {
             const ok = Number(entry.totalOK) || 0;
             const ng = Number(entry.totalNG) || 0;
             const actual = ok + ng;
+            const entryYMD = normalizeEntryYMD(entry.date);
+            if (!entryYMD) return;
 
-            let entryDateObj = null;
-            let entryDay = null;
-            if (entry.date) {
-              const dParts = entry.date.split("-").map(Number);
-              const eYear = dParts[0] > 1000 ? dParts[0] : dParts[2];
-              const eMonth = dParts[1];
-              const eDay = dParts[0] > 1000 ? dParts[2] : dParts[0];
-              entryDay = eDay;
-              entryDateObj = new Date(eYear, eMonth - 1, eDay);
+            if (entryYMD === actualTodayStr) {
+              todaysPlan += plan;
+              todaysActual += actual;
             }
-
-            if (entryDateObj && entryDateObj >= startD && entryDateObj <= endD) {
-              periodPlan += plan;
-              periodActual += actual;
-            }
-            if (entryDay && entryDay <= endDay) {
+            if (entryYMD >= rangeStart && entryYMD <= rangeEnd) {
               cumPlanAod += plan;
               cumActualAod += actual;
+              if (entryYMD <= actualTodayStr) {
+                pendingPlan += plan;
+                pendingActual += actual;
+              }
             }
           });
         } catch (lineErr) {
           console.warn(`Fallback error for line ${lineName}:`, lineErr.message);
         }
 
-        const cumPendingAod = Math.max(0, cumPlanAod - cumActualAod);
+        const cumPendingAod = rangeStart > actualTodayStr ? 0 : Math.max(0, pendingPlan - pendingActual);
 
-        totals.todaysPlan += periodPlan;
-        totals.todaysActual += periodActual;
+        totals.todaysPlan += todaysPlan;
+        totals.todaysActual += todaysActual;
         totals.cumPlanAod += cumPlanAod;
         totals.cumActualAod += cumActualAod;
         totals.cumPendingAod += cumPendingAod;
 
         linesData.push({
           line: lineName,
-          todaysPlan: periodPlan,
-          todaysActual: periodActual,
+          todaysPlan,
+          todaysActual,
           cumPlanAod,
           cumActualAod,
           cumPendingAod,
         });
       }
 
-      const todaysCompleted = { TOTAL: totals.todaysActual };
+      const todaysCompleted = { TOTAL: totals.cumActualAod };
       const otherDaysCompleted = { TOTAL: 0 };
       linesData.forEach((l) => {
-        todaysCompleted[l.line] = l.todaysActual || 0;
+        todaysCompleted[l.line] = l.cumActualAod || 0;
         otherDaysCompleted[l.line] = 0;
       });
 
       setDashboardData({
         success: true,
         plant: plant,
+        todayDate: actualTodayStr,
         date: fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`,
         fromDate: fromDate,
         toDate: toDate,
@@ -314,6 +314,10 @@ export default function TbmOverallStatus() {
     return { todays, other };
   }, [table2Columns, todaysCompletedMap, otherDaysCompletedMap]);
 
+  const actualTodayStr = dashboardData?.todayDate || getTodayStr();
+  const selectedRangeLabel = isDateRange ? `${fromDate} to ${toDate}` : fromDate;
+  const isSelectedToday = !isDateRange && fromDate === actualTodayStr;
+
   const renderMatrixRow = (label, row, { key = label, className = "", boldLabel = false } = {}) => (
     <tr key={key} className={className || undefined}>
       <td className={`cell-line${boldLabel ? " font-bold" : ""}`}>{label}</td>
@@ -343,11 +347,11 @@ export default function TbmOverallStatus() {
       [],
       [
         entityLabel,
-        isDateRange ? "Period plan" : "Todays plan",
-        isDateRange ? "Period actual" : "Todays actual",
-        "Cum plan (Aod)",
-        "Cum Actual (Aod)",
-        "Cum pending (Aod)",
+        `Todays plan (${actualTodayStr})`,
+        `Todays actual (${actualTodayStr})`,
+        `Plan (${selectedRangeLabel})`,
+        `Actual (${selectedRangeLabel})`,
+        `Pending (${selectedRangeLabel})`,
       ],
     ];
 
@@ -372,13 +376,13 @@ export default function TbmOverallStatus() {
     ]);
 
     wsData.push([]);
-    wsData.push([isDateRange ? "Period TBM STATUS" : "Todays TBM STATUS"]);
+    wsData.push([isSelectedToday ? "Todays TBM STATUS" : `TBM STATUS (${selectedRangeLabel})`]);
 
     const cols = ["Status Category", ...table2Columns, "TOTAL"];
     wsData.push(cols);
 
     wsData.push([
-      isDateRange ? "In-Period: No of TBMs completed" : "Todays: No of TBMs completed",
+      isSelectedToday ? "Todays: No of TBMs completed" : "In-Period: No of TBMs completed",
       ...table2Columns.map((c) => todaysCompletedMap[c] || 0),
       table2Totals.todays,
     ]);
@@ -564,18 +568,18 @@ export default function TbmOverallStatus() {
             <tr>
               <th rowSpan={2} style={{ width: "25%" }}>{entityLabel}</th>
               <th colSpan={2} className="header-dark" style={{ width: "30%" }}>
-                {isDateRange ? `TARGET (${fromDate} to ${toDate})` : "TODAY'S TARGET"}
+                {`TODAY'S TARGET (${actualTodayStr})`}
               </th>
               <th colSpan={3} className="header-dark" style={{ width: "45%" }}>
-                CUMULATIVE AS OF DATE (AOD)
+                {`FILTERED STATUS (${selectedRangeLabel})`}
               </th>
             </tr>
             <tr>
-              <th>{isDateRange ? "Period plan" : "Todays plan"}</th>
-              <th>{isDateRange ? "Period actual" : "Todays actual"}</th>
-              <th>Cum plan (Aod)</th>
-              <th>Cum Actual (Aod)</th>
-              <th style={{ backgroundColor: "#fce4d6" }}>Cum pending (Aod)</th>
+              <th>Todays plan</th>
+              <th>Todays actual</th>
+              <th>Plan</th>
+              <th>Actual</th>
+              <th style={{ backgroundColor: "#fce4d6" }}>Pending</th>
             </tr>
           </thead>
           <tbody>
@@ -646,7 +650,7 @@ export default function TbmOverallStatus() {
           <div style={{ flex: "1 1 auto", maxWidth: "100%", overflowX: "auto" }}>
             <h3 className="excel-sub-title">
               <i className="bi bi-card-checklist text-success"></i>{" "}
-              {isDateRange ? `TBM STATUS (${fromDate} to ${toDate})` : "Todays TBM STATUS"}
+              {isSelectedToday ? "Todays TBM STATUS" : `TBM STATUS (${selectedRangeLabel})`}
             </h3>
             <table className="excel-grid-table" style={{ marginBottom: 0, width: "auto", minWidth: "500px" }}>
               <thead>
@@ -665,7 +669,7 @@ export default function TbmOverallStatus() {
               <tbody>
                 <tr>
                   <td className="cell-line" style={{ fontWeight: 600 }}>
-                    {isDateRange ? "In-Period: No of TBMs completed" : "Todays: No of TBMs completed"}
+                    {isSelectedToday ? "Todays: No of TBMs completed" : "In-Period: No of TBMs completed"}
                   </td>
                   {table2Columns.map((col) => (
                     <td key={col} className="cell-num">

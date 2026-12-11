@@ -677,6 +677,7 @@ const {
   escapeRegex,
   normalizeYMD,
   addDaysYMD,
+  eachYMDInRange,
   buildEntryForMonthQueries,
   computeLivePendingData,
 } = require("../util/pendingCalculator");
@@ -1574,74 +1575,58 @@ const UTILITY_DEFAULT_LINES = [
   "TNGA/DC",
 ];
 
-exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
-  const pS = req.query.pS || "P";
-  const dateStr = req.query.date;
-  const fromDateStr = req.query.fromDate;
-  const toDateStr = req.query.toDate;
-  const plantInfo = resolvePlantContext(req.query.plant);
+async function buildTbmOverallStatus({
+  pS = "P",
+  date,
+  fromDate,
+  toDate,
+  plant,
+  asOfDate = null,
+} = {}) {
+  const dateStr = date;
+  const fromDateStr = fromDate;
+  const toDateStr = toDate;
+  const plantInfo = resolvePlantContext(plant);
 
-  const parseDateString = (str) => {
-    if (!str || typeof str !== "string") return null;
-    const trimmed = str.trim();
-    if (!trimmed) return null;
-    const parts = trimmed.split(/[-/]/).map(Number);
-    if (parts.length < 3 || parts.some(isNaN)) return null;
-    if (parts[0] > 1000) {
-      return new Date(parts[0], parts[1] - 1, parts[2]);
-    } else if (parts[2] > 1000) {
-      return new Date(parts[2], parts[1] - 1, parts[0]);
-    }
-    return null;
+  const todayYMD = asOfDate ? normalizeYMD(asOfDate) : normalizeYMD(new Date());
+  const ymdToLocalDate = (ymd) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return new Date(y, m - 1, d);
   };
 
-  let startDate, endDate;
+  let startYMD = null;
+  let endYMD = null;
   if (fromDateStr && toDateStr) {
-    startDate = parseDateString(fromDateStr);
-    endDate = parseDateString(toDateStr);
+    startYMD = normalizeYMD(fromDateStr);
+    endYMD = normalizeYMD(toDateStr);
   } else if (fromDateStr) {
-    startDate = parseDateString(fromDateStr);
-    endDate = startDate;
+    startYMD = normalizeYMD(fromDateStr);
+    endYMD = startYMD;
   } else if (toDateStr) {
-    endDate = parseDateString(toDateStr);
-    startDate = endDate;
+    endYMD = normalizeYMD(toDateStr);
+    startYMD = endYMD;
   } else if (dateStr) {
-    startDate = parseDateString(dateStr);
-    endDate = startDate;
+    startYMD = normalizeYMD(dateStr);
+    endYMD = startYMD;
   }
 
-  if (!startDate || isNaN(startDate.getTime())) startDate = new Date();
-  if (!endDate || isNaN(endDate.getTime())) endDate = new Date(startDate);
-
-  // If start date is after end date, swap
-  if (startDate > endDate) {
-    const tmp = startDate;
-    startDate = endDate;
-    endDate = tmp;
+  if (!startYMD) startYMD = todayYMD;
+  if (!endYMD) endYMD = startYMD;
+  if (startYMD > endYMD) {
+    [startYMD, endYMD] = [endYMD, startYMD];
   }
 
-  // Set boundary time stamps
+  const startDate = ymdToLocalDate(startYMD);
+  const endDate = ymdToLocalDate(endYMD);
+
+  // Set boundary time stamps for checkedAt backlog comparison
   const startDayTime = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate(), 0, 0, 0, 0);
   const endDayTime = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 23, 59, 59, 999);
-  const endDayMidnight = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 0, 0, 0, 0);
 
-  const formatDateToYYYYMMDD = (d) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
-  };
-
-  const formattedFromDate = formatDateToYYYYMMDD(startDate);
-  const formattedToDate = formatDateToYYYYMMDD(endDate);
+  const formattedFromDate = startYMD;
+  const formattedToDate = endYMD;
   const isDateRange = formattedFromDate !== formattedToDate;
   const formattedSelectedDate = isDateRange ? `${formattedFromDate} to ${formattedToDate}` : formattedFromDate;
-
-  // Reference for Month & AOD metrics is endDate
-  const endYear = endDate.getFullYear();
-  const endMonth = endDate.getMonth() + 1;
-  const endDay = endDate.getDate();
-  const daysInEndMonth = new Date(endYear, endMonth, 0).getDate();
 
   const getNormalizedLine = (name) => {
     const upper = String(name || "").toUpperCase().trim();
@@ -1701,6 +1686,22 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
   }
   extraLines.forEach((l) => linesToProcess.push(l));
 
+  // Fetch active holidays spanning [min(startYMD, todayYMD), max(endYMD, todayYMD)]
+  const minBoundYMD = startYMD < todayYMD ? startYMD : todayYMD;
+  const maxBoundYMD = endYMD > todayYMD ? endYMD : todayYMD;
+  const holidaySearchStart = ymdToLocalDate(addDaysYMD(minBoundYMD, -1));
+  const holidaySearchEnd = ymdToLocalDate(addDaysYMD(maxBoundYMD, 1));
+  holidaySearchEnd.setHours(23, 59, 59, 999);
+  const holidayDocs = await HolidayCalendarModel.find({
+    deleted: { $ne: true },
+    date: { $gte: holidaySearchStart, $lte: holidaySearchEnd },
+  });
+  const holidayYMDSet = new Set();
+  holidayDocs.forEach((h) => {
+    const hYMD = normalizeYMD(h.date);
+    if (hYMD) holidayYMDSet.add(hYMD);
+  });
+
   // Helper: check if a checkitem is scheduled for a given date
   const isItemScheduledForDate = (it, dateObj) => {
     const yNum = dateObj.getFullYear();
@@ -1729,103 +1730,65 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
     return true;
   };
 
-  const isCardScheduledForDate = (cardItems, dateObj) => {
-    return cardItems.some(it => isItemScheduledForDate(it, dateObj));
-  };
-
-  // 2. Fetch DailyStatus records for relevant months & range
-  const monthPairs = new Set();
-  const tempCur = new Date(startDayTime);
-  while (tempCur <= endDayMidnight) {
-    monthPairs.add(`${tempCur.getFullYear()}-${tempCur.getMonth() + 1}`);
-    tempCur.setMonth(tempCur.getMonth() + 1);
-  }
-  monthPairs.add(`${endYear}-${endMonth}`);
-
-  const orConditions = [];
-  monthPairs.forEach(pair => {
-    const [y, m] = pair.split("-").map(Number);
-    orConditions.push({ entryFor: { $regex: new RegExp(`^${y}-0?${m}-`) } });
-    orConditions.push({ entryFor: { $regex: new RegExp(`-0?${m}-${y}$`) } });
-    orConditions.push({ entryFor: { $regex: new RegExp(`^${y}/0?${m}/`) } });
-  });
-
-  orConditions.push({
-    checkedAt: { $gte: startDayTime, $lte: endDayTime }
-  });
+  // 2. Fetch DailyStatus records covering both selected From..To range and actual Today
+  const entryForOr = buildEntryForMonthQueries(
+    addDaysYMD(minBoundYMD, -1),
+    addDaysYMD(maxBoundYMD, 1)
+  );
+  const orConditions = [
+    ...entryForOr,
+    { checkedAt: { $gte: startDayTime, $lte: endDayTime } },
+  ];
 
   const monthDailyStatuses = await DailyStatus.find({
-    pS: { $regex: new RegExp(`^${pS}$`, "i") },
+    pS: { $regex: new RegExp(`^${escapeRegex(String(pS).trim())}$`, "i") },
     $or: orConditions,
     result: { $in: ["OK", "NG", "ok", "ng"] }
   }).select("checkItem entryFor result checkedAt pS");
 
-  // Helper to parse day from entryFor
-  const parseEntry = (entryStr) => {
-    if (!entryStr) return null;
-    const parts = entryStr.trim().split(/[-/]/).map(Number);
-    if (parts.length < 3 || parts.some(isNaN)) return null;
-    let y, m, d;
-    if (parts[0] > 1000) {
-      y = parts[0]; m = parts[1]; d = parts[2];
-    } else if (parts[2] > 1000) {
-      d = parts[0]; m = parts[1]; y = parts[2];
-    } else {
-      return null;
-    }
-    return { year: y, month: m, day: d };
-  };
-
   // Group actuals by line and date
+  const actualTodayCompletedItems = {};
   const rangeCompletedItems = {};
-  const aodCompletedItems = {};
-  const monthCompletedItems = {};
+  const rangePendingCompletedItems = {};
   const rangeOnTimeItems = {};
   const rangeBacklogItems = {};
 
-  linesToProcess.forEach(l => {
-    rangeCompletedItems[l] = new Set();
-    aodCompletedItems[l] = new Set();
-    monthCompletedItems[l] = new Set();
-    rangeOnTimeItems[l] = new Set();
-    rangeBacklogItems[l] = new Set();
-  });
+  const ensureLineBuckets = (lineName) => {
+    if (!actualTodayCompletedItems[lineName]) {
+      actualTodayCompletedItems[lineName] = new Set();
+      rangeCompletedItems[lineName] = new Set();
+      rangePendingCompletedItems[lineName] = new Set();
+      rangeOnTimeItems[lineName] = new Set();
+      rangeBacklogItems[lineName] = new Set();
+    }
+  };
+
+  linesToProcess.forEach(ensureLineBuckets);
+
+  const effectivePendingEndYMD = endYMD > todayYMD ? todayYMD : endYMD;
 
   monthDailyStatuses.forEach(st => {
-    const parsed = parseEntry(st.entryFor);
-    if (!parsed) return;
+    const entryYMD = normalizeYMD(st.entryFor);
+    if (!entryYMD) return;
 
     const ciInfo = checkItemMap.get(String(st.checkItem));
     if (!ciInfo) return;
 
     const lineName = ciInfo.line;
     const itemId = String(st.checkItem);
+    ensureLineBuckets(lineName);
 
-    if (!rangeCompletedItems[lineName]) {
-      rangeCompletedItems[lineName] = new Set();
-      aodCompletedItems[lineName] = new Set();
-      monthCompletedItems[lineName] = new Set();
-      rangeOnTimeItems[lineName] = new Set();
-      rangeBacklogItems[lineName] = new Set();
+    if (entryYMD === todayYMD) {
+      actualTodayCompletedItems[lineName].add(itemId);
     }
 
-    const entryDate = new Date(parsed.year, parsed.month - 1, parsed.day);
-    entryDate.setHours(0, 0, 0, 0);
-
-    const isEntryInRange = entryDate >= startDayTime && entryDate <= endDayMidnight;
-
-    // Month & AOD metrics (in reference endMonth / endYear)
-    if (parsed.year === endYear && parsed.month === endMonth) {
-      monthCompletedItems[lineName].add(`${parsed.day}_${itemId}`);
-      if (parsed.day <= endDay) {
-        aodCompletedItems[lineName].add(`${parsed.day}_${itemId}`);
-      }
-    }
-
-    // Range actuals
+    const isEntryInRange = entryYMD >= startYMD && entryYMD <= endYMD;
     if (isEntryInRange) {
-      rangeCompletedItems[lineName].add(`${parsed.year}_${parsed.month}_${parsed.day}_${itemId}`);
+      rangeCompletedItems[lineName].add(`${entryYMD}_${itemId}`);
       rangeOnTimeItems[lineName].add(itemId);
+      if (entryYMD <= effectivePendingEndYMD) {
+        rangePendingCompletedItems[lineName].add(`${entryYMD}_${itemId}`);
+      }
     } else if (st.checkedAt) {
       const chkDate = new Date(st.checkedAt);
       if (chkDate >= startDayTime && chkDate <= endDayTime) {
@@ -1834,13 +1797,15 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
     }
   });
 
-  // Generate range dates for plan calculation
-  const rangeDates = [];
-  const curDateObj = new Date(startDayTime);
-  while (curDateObj <= endDayMidnight) {
-    rangeDates.push(new Date(curDateObj));
-    curDateObj.setDate(curDateObj.getDate() + 1);
-  }
+  // Build selected range dates and actual today's date object
+  const todayDateObj = ymdToLocalDate(todayYMD);
+  const rangeDates = eachYMDInRange(startYMD, endYMD).map((dp) => ({
+    ymd: dp.ymd,
+    dateObj: ymdToLocalDate(dp.ymd),
+    isHoliday: holidayYMDSet.has(dp.ymd),
+    isFuture: dp.ymd > todayYMD,
+  }));
+  const isTodayHoliday = holidayYMDSet.has(todayYMD);
 
   // 3. Build matrix rows
   const linesData = [];
@@ -1850,9 +1815,6 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
     cumPlanAod: 0,
     cumActualAod: 0,
     cumPendingAod: 0,
-    cumPlanMonth: 0,
-    cumActualMonth: 0,
-    cumPendingMonth: 0
   };
 
   const todaysTbmStatus = {
@@ -1864,70 +1826,61 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
     const cardMap = cardsByLine[lineName] || new Map();
     const cardList = Array.from(cardMap.entries()).map(([proc, items]) => ({ proc, items }));
 
-    // Plan for the selected range (From Date -> To Date)
-    let periodPlan = 0;
-    for (const rDate of rangeDates) {
-      periodPlan += cardList.reduce((acc, c) => {
-        return acc + c.items.filter(it => isItemScheduledForDate(it, rDate)).length;
-      }, 0);
-    }
+    // Actual Today's Target (always today's date, independent of From->To range filter)
+    const todaysPlan = isTodayHoliday
+      ? 0
+      : cardList.reduce(
+          (acc, c) => acc + c.items.filter((it) => isItemScheduledForDate(it, todayDateObj)).length,
+          0
+        );
+    const todaysActual = actualTodayCompletedItems[lineName]?.size || 0;
 
-    // Cumulative Plan As Of Date (AOD) in reference month
+    // Selected Date Range Status (respects From -> To filter, skips holidays, caps Pending at today)
     let cumPlanAod = 0;
-    for (let d = 1; d <= endDay; d++) {
-      const dObj = new Date(endYear, endMonth - 1, d);
-      cumPlanAod += cardList.reduce((acc, c) => {
-        return acc + c.items.filter(it => isItemScheduledForDate(it, dObj)).length;
-      }, 0);
+    let pendingEligiblePlan = 0;
+    for (const rDate of rangeDates) {
+      if (rDate.isHoliday) continue;
+      const dayPlan = cardList.reduce(
+        (acc, c) => acc + c.items.filter((it) => isItemScheduledForDate(it, rDate.dateObj)).length,
+        0
+      );
+      cumPlanAod += dayPlan;
+      if (!rDate.isFuture) {
+        pendingEligiblePlan += dayPlan;
+      }
     }
 
-    // Cumulative Plan for Full Month
-    let cumPlanMonth = 0;
-    for (let d = 1; d <= daysInEndMonth; d++) {
-      const dObj = new Date(endYear, endMonth - 1, d);
-      cumPlanMonth += cardList.reduce((acc, c) => {
-        return acc + c.items.filter(it => isItemScheduledForDate(it, dObj)).length;
-      }, 0);
-    }
-
-    const periodActual = rangeCompletedItems[lineName]?.size || 0;
-    const cumActualAod = aodCompletedItems[lineName]?.size || 0;
-    const cumActualMonth = monthCompletedItems[lineName]?.size || 0;
-
-    const cumPendingAod = Math.max(0, cumPlanAod - cumActualAod);
-    const cumPendingMonth = Math.max(0, cumPlanMonth - cumActualMonth);
+    const cumActualAod = rangeCompletedItems[lineName]?.size || 0;
+    const pendingEligibleActual = rangePendingCompletedItems[lineName]?.size || 0;
+    const cumPendingAod =
+      startYMD > todayYMD ? 0 : Math.max(0, pendingEligiblePlan - pendingEligibleActual);
 
     todaysTbmStatus.todaysCompleted[lineName] = rangeOnTimeItems[lineName]?.size || 0;
     todaysTbmStatus.otherDaysCompleted[lineName] = rangeBacklogItems[lineName]?.size || 0;
 
-    totals.todaysPlan += periodPlan;
-    totals.todaysActual += periodActual;
+    totals.todaysPlan += todaysPlan;
+    totals.todaysActual += todaysActual;
     totals.cumPlanAod += cumPlanAod;
     totals.cumActualAod += cumActualAod;
     totals.cumPendingAod += cumPendingAod;
-    totals.cumPlanMonth += cumPlanMonth;
-    totals.cumActualMonth += cumActualMonth;
-    totals.cumPendingMonth += cumPendingMonth;
 
     linesData.push({
       line: lineName,
-      todaysPlan: periodPlan,
-      todaysActual: periodActual,
+      todaysPlan,
+      todaysActual,
       cumPlanAod,
       cumActualAod,
       cumPendingAod,
-      cumPlanMonth,
-      cumActualMonth,
-      cumPendingMonth
     });
   });
 
   todaysTbmStatus.todaysCompleted["TOTAL"] = Object.values(todaysTbmStatus.todaysCompleted).reduce((a, b) => a + b, 0);
   todaysTbmStatus.otherDaysCompleted["TOTAL"] = Object.values(todaysTbmStatus.otherDaysCompleted).reduce((a, b) => a + b, 0);
 
-  return res.status(200).json({
+  return {
     success: true,
     plant: plantInfo.plant,
+    todayDate: todayYMD,
     date: formattedSelectedDate,
     fromDate: formattedFromDate,
     toDate: formattedToDate,
@@ -1940,5 +1893,12 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
     lines: linesData,
     total: totals,
     todaysTbmStatus: todaysTbmStatus
-  });
+  };
+}
+
+exports.buildTbmOverallStatus = buildTbmOverallStatus;
+
+exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
+  const result = await buildTbmOverallStatus(req.query);
+  return res.status(200).json(result);
 });
