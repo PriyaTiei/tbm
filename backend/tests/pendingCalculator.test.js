@@ -863,6 +863,134 @@ async function runTests() {
   assert.strictEqual(apiRes.statusCode, 200);
   assert.strictEqual(apiRes.body.success, true);
 
+  // 14. TBM Dashboard (getTbmOverallStatus) plant/page-specific lines
+  const overallCheckItems = [
+    ...facilityItems,
+    // Already in facilityItems: "DC Prod, Block line, Kaizen" contains "block"!
+  ];
+  const makeOverallCheckItemModel = (items) => ({
+    find(query) {
+      const filtered = items.filter((it) => {
+        if (it.isDeleted === true) return false;
+        if (query.pS?.$regex && !query.pS.$regex.test(it.pS || "")) return false;
+        return true;
+      });
+      return {
+        select: async () => filtered,
+      };
+    },
+  });
+  const makeOverallDailyStatusModel = (statuses) => ({
+    find(query) {
+      const matched = statuses.filter((st) => {
+        if (query.pS?.$regex && !query.pS.$regex.test(st.pS || "")) return false;
+        if (query.result?.$in && !query.result.$in.includes(st.result)) return false;
+        return true;
+      });
+      return {
+        select: async () => matched,
+      };
+    },
+  });
+
+  delete require.cache[require.resolve("../controller/reportsController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = makeOverallCheckItemModel(overallCheckItems);
+  require.cache[require.resolve("../mongoSchema/dailyStatusModel")].exports = makeOverallDailyStatusModel([]);
+  let reportsCtrlOverall;
+  const origLoad5 = Module._load;
+  Module._load = function patchedLoad5(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad5.apply(this, arguments);
+  };
+  try {
+    reportsCtrlOverall = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad5;
+  }
+
+  // (a) FACILITY page: no BLOCK/CRANK/HEAD rows; "DC Prod, Block line, Kaizen" stays intact
+  const facDashboardRes = await makeCall(reportsCtrlOverall.getTbmOverallStatus, {
+    query: { fromDate: "2026-12-11", toDate: "2026-12-11", pS: "P", plant: "FACILITY" },
+  });
+  assert.strictEqual(facDashboardRes.statusCode, 200);
+  assert.strictEqual(facDashboardRes.body.plant, "FACILITY");
+  assert.strictEqual(facDashboardRes.body.departmentName, "Inhouse");
+  const facLineNames = facDashboardRes.body.lines.map((l) => l.line);
+  assert.ok(!facLineNames.includes("BLOCK"), "Facility must not show BLOCK");
+  assert.ok(!facLineNames.includes("CRANK"), "Facility must not show CRANK");
+  assert.ok(!facLineNames.includes("HEAD"), "Facility must not show HEAD");
+  assert.ok(
+    facLineNames.includes("DC PROD, BLOCK LINE, KAIZEN"),
+    "Facility area with 'Block' in name must keep its own area name"
+  );
+
+  // (b) UTILITY page: shows only Utility plants (7 default plants + DB lines), no BLOCK/CRANK/HEAD
+  const utilItems = [
+    { _id: "u1", line: "Engine", processNo: "DG 2000 Kva", pS: "P", y: [9999], m: [9999], w: [9999], d: [5] },
+    { _id: "u2", line: "Common", processNo: "Air Blower", pS: "P", y: [9999], m: [9999], w: [9999], d: [5] },
+  ];
+  delete require.cache[require.resolve("../controller/reportsController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = makeOverallCheckItemModel(utilItems);
+  let reportsCtrlUtil;
+  const origLoad6 = Module._load;
+  Module._load = function patchedLoad6(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad6.apply(this, arguments);
+  };
+  try {
+    reportsCtrlUtil = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad6;
+  }
+
+  const utilDashboardRes = await makeCall(reportsCtrlUtil.getTbmOverallStatus, {
+    query: { fromDate: "2026-12-11", toDate: "2026-12-11", pS: "P", plant: "UTILITY" },
+  });
+  assert.strictEqual(utilDashboardRes.statusCode, 200);
+  assert.strictEqual(utilDashboardRes.body.plant, "UTILITY");
+  assert.strictEqual(utilDashboardRes.body.departmentName, "Inhouse");
+  const utilLineNames = utilDashboardRes.body.lines.map((l) => l.line);
+  assert.deepStrictEqual(utilLineNames, [
+    "66KV SUB STATION",
+    "ENGINE",
+    "COMMON",
+    "GD",
+    "QC",
+    "TNGA",
+    "TNGA/DC",
+  ]);
+  assert.strictEqual(utilDashboardRes.body.lines.find((l) => l.line === "ENGINE").todaysPlan, 1);
+
+  // (c) PRODUCTION page (TNGA/GD): keeps BLOCK, CRANK, HEAD + Assembly lines
+  const prodItems = [
+    { _id: "p1", line: "GD Block Line", processNo: "OP10", pS: "P", y: [9999], m: [9999], w: [9999], d: [5] },
+    { _id: "p2", line: "Assembly", processNo: "ST1", pS: "P", y: [9999], m: [9999], w: [9999], d: [5] },
+  ];
+  delete require.cache[require.resolve("../controller/reportsController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = makeOverallCheckItemModel(prodItems);
+  let reportsCtrlProd;
+  const origLoad7 = Module._load;
+  Module._load = function patchedLoad7(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad7.apply(this, arguments);
+  };
+  try {
+    reportsCtrlProd = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad7;
+  }
+
+  const prodDashboardRes = await makeCall(reportsCtrlProd.getTbmOverallStatus, {
+    query: { fromDate: "2026-12-11", toDate: "2026-12-11", pS: "P", plant: "GD" },
+  });
+  assert.strictEqual(prodDashboardRes.statusCode, 200);
+  assert.strictEqual(prodDashboardRes.body.plant, "GD");
+  assert.strictEqual(prodDashboardRes.body.departmentName, "Maintenance (TBM)");
+  assert.deepStrictEqual(
+    prodDashboardRes.body.lines.map((l) => l.line),
+    ["BLOCK", "CRANK", "HEAD", "ASSEMBLY"]
+  );
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 

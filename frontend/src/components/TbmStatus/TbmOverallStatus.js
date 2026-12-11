@@ -7,7 +7,10 @@ import { getActivePlantInfo } from "../../config/plantEquipmentMaster";
 
 export default function TbmOverallStatus() {
   const location = useLocation();
-  const { isUtilityOrFacility } = getActivePlantInfo();
+  const { plant, isUtility, isFacility, isUtilityOrFacility, masterMap } = getActivePlantInfo();
+  const entityLabel = isUtility ? "Plant" : isFacility ? "Area" : "Line";
+  const allFilterLabel = isUtility ? "All Plants" : isFacility ? "All Areas" : "All Lines";
+  const sectionLabel = isUtility ? "Utility Plants" : "Facility Areas";
   // Format today as YYYY-MM-DD
   const getTodayStr = () => {
     const now = new Date();
@@ -54,6 +57,7 @@ export default function TbmOverallStatus() {
           fromDate: fromDate,
           toDate: toDate,
           pS: department,
+          plant: plant,
         },
         timeout: 10000,
       });
@@ -82,7 +86,15 @@ export default function TbmOverallStatus() {
       const startOfMonth = `${endYear}-${String(endMonth).padStart(2, "0")}-01`;
       const endOfMonth = `${endYear}-${String(endMonth).padStart(2, "0")}-${String(daysInEndMonth).padStart(2, "0")}`;
 
-      const lines = ["BLOCK", "CRANK", "HEAD"];
+      const lines = isUtilityOrFacility
+        ? Array.from(
+            new Set(
+              Object.keys(masterMap || {})
+                .map((k) => String(k).toUpperCase().trim())
+                .filter(Boolean)
+            )
+          )
+        : ["BLOCK", "CRANK", "HEAD"];
       const linesData = [];
       const totals = {
         todaysPlan: 0,
@@ -171,8 +183,16 @@ export default function TbmOverallStatus() {
         });
       }
 
+      const todaysCompleted = { TOTAL: totals.todaysActual };
+      const otherDaysCompleted = { TOTAL: 0 };
+      linesData.forEach((l) => {
+        todaysCompleted[l.line] = l.todaysActual || 0;
+        otherDaysCompleted[l.line] = 0;
+      });
+
       setDashboardData({
         success: true,
+        plant: plant,
         date: fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`,
         fromDate: fromDate,
         toDate: toDate,
@@ -184,13 +204,8 @@ export default function TbmOverallStatus() {
         lines: linesData,
         total: totals,
         todaysTbmStatus: {
-          todaysCompleted: {
-            BLOCK: linesData.find((l) => l.line === "BLOCK")?.todaysActual || 0,
-            CRANK: linesData.find((l) => l.line === "CRANK")?.todaysActual || 0,
-            HEAD: linesData.find((l) => l.line === "HEAD")?.todaysActual || 0,
-            TOTAL: totals.todaysActual,
-          },
-          otherDaysCompleted: { BLOCK: 0, CRANK: 0, HEAD: 0, TOTAL: 0 },
+          todaysCompleted,
+          otherDaysCompleted,
         },
       });
     } catch (fallbackErr) {
@@ -198,13 +213,28 @@ export default function TbmOverallStatus() {
     } finally {
       setLoading(false);
     }
-  }, [fromDate, toDate, department, apiBaseUrl]);
+  }, [fromDate, toDate, department, apiBaseUrl, plant, isUtilityOrFacility, masterMap]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData, location.key]);
 
-  // Group lines into Machining (3C) vs Assembly
+  const availableLines = useMemo(() => {
+    const all = dashboardData?.lines || [];
+    if (!isUtilityOrFacility) return all;
+    // Never show hardcoded 3C machining placeholder rows when viewing Utility or Facility.
+    return all.filter((row) => Boolean(row && row.line));
+  }, [dashboardData, isUtilityOrFacility]);
+
+  const effectiveLineFilter = useMemo(() => {
+    if (lineFilter === "ALL") return "ALL";
+    if (!isUtilityOrFacility && (lineFilter === "3C" || lineFilter === "ASSEMBLY")) {
+      return lineFilter;
+    }
+    return availableLines.some((row) => row.line === lineFilter) ? lineFilter : "ALL";
+  }, [lineFilter, isUtilityOrFacility, availableLines]);
+
+  // Group lines into Machining (3C) vs Assembly on Production, or keep plant/area list on Utility/Facility
   const {
     machiningLines,
     assemblyLines,
@@ -213,26 +243,6 @@ export default function TbmOverallStatus() {
     assemblyTotals,
     computedTotals,
   } = useMemo(() => {
-    const all = dashboardData?.lines || [];
-
-    const is3C = (lineStr) => {
-      const lower = String(lineStr || "").toLowerCase();
-      if (lower.includes("assembly")) return false;
-      return lower.includes("block") || lower.includes("crank") || lower.includes("head");
-    };
-
-    const mLines = all.filter((l) => is3C(l.line));
-    const aLines = all.filter((l) => !is3C(l.line));
-
-    let active;
-    if (lineFilter === "3C") {
-      active = mLines;
-    } else if (lineFilter === "ASSEMBLY") {
-      active = aLines;
-    } else {
-      active = all;
-    }
-
     const calcTotal = (lineArr) => {
       return lineArr.reduce(
         (acc, row) => ({
@@ -258,6 +268,39 @@ export default function TbmOverallStatus() {
       );
     };
 
+    if (isUtilityOrFacility) {
+      const active =
+        effectiveLineFilter === "ALL"
+          ? availableLines
+          : availableLines.filter((l) => l.line === effectiveLineFilter);
+      return {
+        machiningLines: [],
+        assemblyLines: [],
+        visibleLines: active,
+        machiningTotals: calcTotal([]),
+        assemblyTotals: calcTotal([]),
+        computedTotals: calcTotal(active),
+      };
+    }
+
+    const is3C = (lineStr) => {
+      const lower = String(lineStr || "").toLowerCase();
+      if (lower.includes("assembly")) return false;
+      return lower.includes("block") || lower.includes("crank") || lower.includes("head");
+    };
+
+    const mLines = availableLines.filter((l) => is3C(l.line));
+    const aLines = availableLines.filter((l) => !is3C(l.line));
+
+    let active;
+    if (effectiveLineFilter === "3C") {
+      active = mLines;
+    } else if (effectiveLineFilter === "ASSEMBLY") {
+      active = aLines;
+    } else {
+      active = availableLines;
+    }
+
     return {
       machiningLines: mLines,
       assemblyLines: aLines,
@@ -266,19 +309,22 @@ export default function TbmOverallStatus() {
       assemblyTotals: calcTotal(aLines),
       computedTotals: calcTotal(active),
     };
-  }, [dashboardData, lineFilter]);
+  }, [availableLines, effectiveLineFilter, isUtilityOrFacility]);
 
-  // Dynamic Table 2 Columns based on active filter
+  // Dynamic Table 2 Columns based on active filter and page type
   const table2Columns = useMemo(() => {
-    if (lineFilter === "3C") {
-      return ["BLOCK", "CRANK", "HEAD"];
+    if (isUtilityOrFacility) {
+      return visibleLines.map((l) => l.line);
     }
-    if (lineFilter === "ASSEMBLY") {
+    if (effectiveLineFilter === "3C") {
+      return machiningLines.length > 0 ? machiningLines.map((l) => l.line) : ["BLOCK", "CRANK", "HEAD"];
+    }
+    if (effectiveLineFilter === "ASSEMBLY") {
       return assemblyLines.map((l) => l.line);
     }
     // ALL: show 3C lines first, then assembly lines
     return [...machiningLines.map((l) => l.line), ...assemblyLines.map((l) => l.line)];
-  }, [lineFilter, machiningLines, assemblyLines]);
+  }, [isUtilityOrFacility, visibleLines, effectiveLineFilter, machiningLines, assemblyLines]);
 
   const todaysCompletedMap = dashboardData?.todaysTbmStatus?.todaysCompleted || {};
   const otherDaysCompletedMap = dashboardData?.todaysTbmStatus?.otherDaysCompleted || {};
@@ -288,6 +334,20 @@ export default function TbmOverallStatus() {
     const other = table2Columns.reduce((sum, col) => sum + (otherDaysCompletedMap[col] || 0), 0);
     return { todays, other };
   }, [table2Columns, todaysCompletedMap, otherDaysCompletedMap]);
+
+  const renderMatrixRow = (label, row, { key = label, className = "", boldLabel = false } = {}) => (
+    <tr key={key} className={className || undefined}>
+      <td className={`cell-line${boldLabel ? " font-bold" : ""}`}>{label}</td>
+      <td className="cell-num">{row.todaysPlan}</td>
+      <td className="cell-num">{row.todaysActual}</td>
+      <td className="cell-num">{row.cumPlanAod}</td>
+      <td className="cell-num">{row.cumActualAod}</td>
+      <td className="cell-num cell-pending">{row.cumPendingAod}</td>
+      <td className="cell-num">{row.cumPlanMonth}</td>
+      <td className="cell-num">{row.cumActualMonth}</td>
+      <td className="cell-num cell-pending">{row.cumPendingMonth}</td>
+    </tr>
+  );
 
   // Export matching Excel Workbook
   const handleExportExcel = () => {
@@ -303,10 +363,10 @@ export default function TbmOverallStatus() {
       ["DEPARTMENT", department === "P"
         ? (isUtilityOrFacility ? "Inhouse" : "Maintenance (TBM)")
         : (isUtilityOrFacility ? "Vendor" : "Production (Smile Card)")],
-      ["FILTER VIEW", lineFilter],
+      ["FILTER VIEW", effectiveLineFilter === "ALL" ? allFilterLabel : effectiveLineFilter],
       [],
       [
-        "Line",
+        entityLabel,
         isDateRange ? "Period plan" : "Todays plan",
         isDateRange ? "Period actual" : "Todays actual",
         "Cum plan (Aod)",
@@ -333,7 +393,7 @@ export default function TbmOverallStatus() {
     });
 
     wsData.push([
-      `TOTAL (${lineFilter})`,
+      `TOTAL (${effectiveLineFilter === "ALL" ? allFilterLabel : effectiveLineFilter})`,
       computedTotals.todaysPlan,
       computedTotals.todaysActual,
       computedTotals.cumPlanAod,
@@ -416,27 +476,52 @@ export default function TbmOverallStatus() {
             </button>
           </div>
 
-          {/* Quick Line Filter Tabs */}
-          <div className="segmented-group">
-            <button
-              className={`segmented-btn ${lineFilter === "ALL" ? "active" : ""}`}
-              onClick={() => setLineFilter("ALL")}
-            >
-              All Lines
-            </button>
-            <button
-              className={`segmented-btn ${lineFilter === "3C" ? "active" : ""}`}
-              onClick={() => setLineFilter("3C")}
-            >
-              3C Machining
-            </button>
-            <button
-              className={`segmented-btn ${lineFilter === "ASSEMBLY" ? "active" : ""}`}
-              onClick={() => setLineFilter("ASSEMBLY")}
-            >
-              Assembly
-            </button>
-          </div>
+          {/* Quick Line/Plant/Area Filter Controls (page-specific) */}
+          {isUtilityOrFacility ? (
+            <div className="segmented-group" style={{ gap: "4px", alignItems: "center" }}>
+              <button
+                className={`segmented-btn ${effectiveLineFilter === "ALL" ? "active" : ""}`}
+                onClick={() => setLineFilter("ALL")}
+              >
+                {allFilterLabel}
+              </button>
+              <select
+                className="excel-date-input"
+                style={{ fontSize: "12px", padding: "3px 8px", maxWidth: "240px" }}
+                value={effectiveLineFilter}
+                onChange={(e) => setLineFilter(e.target.value)}
+                aria-label={`Filter by ${entityLabel}`}
+              >
+                <option value="ALL">{allFilterLabel}</option>
+                {availableLines.map((row) => (
+                  <option key={row.line} value={row.line}>
+                    {row.line}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="segmented-group">
+              <button
+                className={`segmented-btn ${effectiveLineFilter === "ALL" ? "active" : ""}`}
+                onClick={() => setLineFilter("ALL")}
+              >
+                All Lines
+              </button>
+              <button
+                className={`segmented-btn ${effectiveLineFilter === "3C" ? "active" : ""}`}
+                onClick={() => setLineFilter("3C")}
+              >
+                3C Machining
+              </button>
+              <button
+                className={`segmented-btn ${effectiveLineFilter === "ASSEMBLY" ? "active" : ""}`}
+                onClick={() => setLineFilter("ASSEMBLY")}
+              >
+                Assembly
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="excel-actions">
@@ -510,7 +595,7 @@ export default function TbmOverallStatus() {
         <table className="excel-grid-table">
           <thead>
             <tr>
-              <th rowSpan={2} style={{ width: "16%" }}>Line</th>
+              <th rowSpan={2} style={{ width: "16%" }}>{entityLabel}</th>
               <th colSpan={2} className="header-dark" style={{ width: "20%" }}>
                 {isDateRange ? `TARGET (${fromDate} to ${toDate})` : "TODAY'S TARGET"}
               </th>
@@ -533,101 +618,65 @@ export default function TbmOverallStatus() {
             </tr>
           </thead>
           <tbody>
-            {/* If lineFilter === 'ALL', render Machining with Subtotal, then Assembly with Subtotal */}
-            {lineFilter === "ALL" && machiningLines.length > 0 && (
+            {isUtilityOrFacility ? (
               <>
-                <tr className="excel-section-header">
-                  <td colSpan={9}>Machining Lines (3C)</td>
-                </tr>
-                {machiningLines.map((row) => (
-                  <tr key={row.line}>
-                    <td className="cell-line">{row.line}</td>
-                    <td className="cell-num">{row.todaysPlan}</td>
-                    <td className="cell-num">{row.todaysActual}</td>
-                    <td className="cell-num">{row.cumPlanAod}</td>
-                    <td className="cell-num">{row.cumActualAod}</td>
-                    <td className="cell-num cell-pending">{row.cumPendingAod}</td>
-                    <td className="cell-num">{row.cumPlanMonth}</td>
-                    <td className="cell-num">{row.cumActualMonth}</td>
-                    <td className="cell-num cell-pending">{row.cumPendingMonth}</td>
+                {effectiveLineFilter === "ALL" && visibleLines.length > 0 && (
+                  <tr className="excel-section-header">
+                    <td colSpan={9}>{sectionLabel}</td>
                   </tr>
-                ))}
-                <tr className="excel-subtotal-row">
-                  <td className="cell-line font-bold">SUBTOTAL (3C MACHINING)</td>
-                  <td className="cell-num">{machiningTotals.todaysPlan}</td>
-                  <td className="cell-num">{machiningTotals.todaysActual}</td>
-                  <td className="cell-num">{machiningTotals.cumPlanAod}</td>
-                  <td className="cell-num">{machiningTotals.cumActualAod}</td>
-                  <td className="cell-num cell-pending">{machiningTotals.cumPendingAod}</td>
-                  <td className="cell-num">{machiningTotals.cumPlanMonth}</td>
-                  <td className="cell-num">{machiningTotals.cumActualMonth}</td>
-                  <td className="cell-num cell-pending">{machiningTotals.cumPendingMonth}</td>
-                </tr>
+                )}
+                {visibleLines.map((row) => renderMatrixRow(row.line, row))}
+                {!loading && visibleLines.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="text-muted text-center py-2">
+                      No records found.
+                    </td>
+                  </tr>
+                )}
+              </>
+            ) : (
+              <>
+                {/* Production: If ALL, render 3C Machining with Subtotal, then Assembly with Subtotal */}
+                {effectiveLineFilter === "ALL" && machiningLines.length > 0 && (
+                  <>
+                    <tr className="excel-section-header">
+                      <td colSpan={9}>Machining Lines (3C)</td>
+                    </tr>
+                    {machiningLines.map((row) => renderMatrixRow(row.line, row))}
+                    {renderMatrixRow("SUBTOTAL (3C MACHINING)", machiningTotals, {
+                      key: "subtotal-3c",
+                      className: "excel-subtotal-row",
+                      boldLabel: true,
+                    })}
+                  </>
+                )}
+
+                {effectiveLineFilter === "ALL" && assemblyLines.length > 0 && (
+                  <>
+                    <tr className="excel-section-header">
+                      <td colSpan={9}>Assembly Sublines</td>
+                    </tr>
+                    {assemblyLines.map((row) => renderMatrixRow(row.line, row))}
+                    {renderMatrixRow("SUBTOTAL (ASSEMBLY)", assemblyTotals, {
+                      key: "subtotal-assembly",
+                      className: "excel-subtotal-row",
+                      boldLabel: true,
+                    })}
+                  </>
+                )}
+
+                {/* If filtered to 3C or ASSEMBLY specifically, render visible lines directly */}
+                {effectiveLineFilter !== "ALL" &&
+                  visibleLines.map((row) => renderMatrixRow(row.line, row))}
               </>
             )}
-
-            {lineFilter === "ALL" && assemblyLines.length > 0 && (
-              <>
-                <tr className="excel-section-header">
-                  <td colSpan={9}>Assembly Sublines</td>
-                </tr>
-                {assemblyLines.map((row) => (
-                  <tr key={row.line}>
-                    <td className="cell-line">{row.line}</td>
-                    <td className="cell-num">{row.todaysPlan}</td>
-                    <td className="cell-num">{row.todaysActual}</td>
-                    <td className="cell-num">{row.cumPlanAod}</td>
-                    <td className="cell-num">{row.cumActualAod}</td>
-                    <td className="cell-num cell-pending">{row.cumPendingAod}</td>
-                    <td className="cell-num">{row.cumPlanMonth}</td>
-                    <td className="cell-num">{row.cumActualMonth}</td>
-                    <td className="cell-num cell-pending">{row.cumPendingMonth}</td>
-                  </tr>
-                ))}
-                <tr className="excel-subtotal-row">
-                  <td className="cell-line font-bold">SUBTOTAL (ASSEMBLY)</td>
-                  <td className="cell-num">{assemblyTotals.todaysPlan}</td>
-                  <td className="cell-num">{assemblyTotals.todaysActual}</td>
-                  <td className="cell-num">{assemblyTotals.cumPlanAod}</td>
-                  <td className="cell-num">{assemblyTotals.cumActualAod}</td>
-                  <td className="cell-num cell-pending">{assemblyTotals.cumPendingAod}</td>
-                  <td className="cell-num">{assemblyTotals.cumPlanMonth}</td>
-                  <td className="cell-num">{assemblyTotals.cumActualMonth}</td>
-                  <td className="cell-num cell-pending">{assemblyTotals.cumPendingMonth}</td>
-                </tr>
-              </>
-            )}
-
-            {/* If filtered to 3C or ASSEMBLY specifically, render visible lines directly */}
-            {lineFilter !== "ALL" &&
-              visibleLines.map((row) => (
-                <tr key={row.line}>
-                  <td className="cell-line">{row.line}</td>
-                  <td className="cell-num">{row.todaysPlan}</td>
-                  <td className="cell-num">{row.todaysActual}</td>
-                  <td className="cell-num">{row.cumPlanAod}</td>
-                  <td className="cell-num">{row.cumActualAod}</td>
-                  <td className="cell-num cell-pending">{row.cumPendingAod}</td>
-                  <td className="cell-num">{row.cumPlanMonth}</td>
-                  <td className="cell-num">{row.cumActualMonth}</td>
-                  <td className="cell-num cell-pending">{row.cumPendingMonth}</td>
-                </tr>
-              ))}
 
             {/* Grand Total Row */}
-            <tr className="excel-total-row">
-              <td className="cell-line font-bold">
-                {lineFilter === "ALL" ? "GRAND TOTAL" : `TOTAL (${lineFilter})`}
-              </td>
-              <td className="cell-num">{computedTotals.todaysPlan}</td>
-              <td className="cell-num">{computedTotals.todaysActual}</td>
-              <td className="cell-num">{computedTotals.cumPlanAod}</td>
-              <td className="cell-num">{computedTotals.cumActualAod}</td>
-              <td className="cell-num cell-pending">{computedTotals.cumPendingAod}</td>
-              <td className="cell-num">{computedTotals.cumPlanMonth}</td>
-              <td className="cell-num">{computedTotals.cumActualMonth}</td>
-              <td className="cell-num cell-pending">{computedTotals.cumPendingMonth}</td>
-            </tr>
+            {renderMatrixRow(
+              effectiveLineFilter === "ALL" ? "GRAND TOTAL" : `TOTAL (${effectiveLineFilter})`,
+              computedTotals,
+              { key: "grand-total", className: "excel-total-row", boldLabel: true }
+            )}
           </tbody>
         </table>
 
