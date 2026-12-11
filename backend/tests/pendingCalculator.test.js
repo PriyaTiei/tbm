@@ -810,22 +810,22 @@ async function runTests() {
   // Dec 9: 2 scheduled, 1 OK (DMY), 1 pending
   assert.strictEqual(byDate.get("2026-12-09").okCount, 1);
   assert.strictEqual(byDate.get("2026-12-09").pendingCount, 1);
-  // Dec 10: Active holiday (IST normalized) -> holiday: true, pendingCount: 0
+  // Dec 10: Active holiday (IST normalized) -> holiday: true, and scheduled items still count as pending (2)
   assert.strictEqual(byDate.get("2026-12-10").holiday, true);
-  assert.strictEqual(byDate.get("2026-12-10").pendingCount, 0);
-  // Dec 11: Deleted holiday ignored, non-judged statuses ignored -> 2 pending, cumPendingCount = 5
+  assert.strictEqual(byDate.get("2026-12-10").pendingCount, 2);
+  // Dec 11: Deleted holiday ignored, non-judged statuses ignored -> 2 pending, cumPendingCount = 7
   assert.strictEqual(byDate.get("2026-12-11").holiday, false);
   assert.strictEqual(byDate.get("2026-12-11").okCount, 0);
   assert.strictEqual(byDate.get("2026-12-11").ngCount, 0);
   assert.strictEqual(byDate.get("2026-12-11").pendingCount, 2);
-  assert.strictEqual(byDate.get("2026-12-11").cumPendingCount, 5);
-  // Future dates Dec 12..Jan 3: pendingCount = 0 and cumPendingCount stays capped at 5
+  assert.strictEqual(byDate.get("2026-12-11").cumPendingCount, 7);
+  // Future dates Dec 12..Jan 3: pendingCount = 0 and cumPendingCount stays capped at 7
   assert.strictEqual(byDate.get("2026-12-12").pendingCount, 0);
   assert.strictEqual(byDate.get("2026-12-13").totalItemCount, 1); // Only explicit d:[7], d:[9999] skipped on Sunday
   assert.strictEqual(byDate.get("2026-12-13").pendingCount, 0);
   assert.strictEqual(byDate.get("2026-12-20").totalItemCount, 1);
   assert.strictEqual(byDate.get("2027-01-03").pendingCount, 0);
-  assert.strictEqual(byDate.get("2027-01-03").cumPendingCount, 5);
+  assert.strictEqual(byDate.get("2027-01-03").cumPendingCount, 7);
 
   // Facility ground truth: explicit d:[7] Sunday items still give 39 on Nov 2..Dec 6 chart
   delete require.cache[require.resolve("../controller/reportsController")];
@@ -1063,7 +1063,7 @@ async function runTests() {
   assert.strictEqual(blockTodayOnly.cumPendingAod, 1);
 
   // (b) Selected "This Month" (2026-12-01 .. 2026-12-11):
-  // Dec 1..11 = 11 days - Dec 6 (Sun) - Dec 10 (Holiday) = 9 working days * 2 = 18 plan; 2 actual (Dec 8, Dec 11) -> 16 pending.
+  // Dec 1..11 = 11 days - Dec 6 (Sun) = 10 Mon-Sat days (holiday Dec 10 included) * 2 = 20 plan; 2 actual (Dec 8, Dec 11) -> 18 pending.
   // Today's Target stays Today (2 plan, 1 actual)!
   const monthToDateRes = await reportsCtrlRange.buildTbmOverallStatus({
     fromDate: "2026-12-01",
@@ -1075,12 +1075,12 @@ async function runTests() {
   const blockMtd = monthToDateRes.lines.find((l) => l.line === "BLOCK");
   assert.strictEqual(blockMtd.todaysPlan, 2);
   assert.strictEqual(blockMtd.todaysActual, 1);
-  assert.strictEqual(blockMtd.cumPlanAod, 18);
+  assert.strictEqual(blockMtd.cumPlanAod, 20);
   assert.strictEqual(blockMtd.cumActualAod, 2);
-  assert.strictEqual(blockMtd.cumPendingAod, 16);
+  assert.strictEqual(blockMtd.cumPendingAod, 18);
 
   // (c) Selected past range (2026-12-07 .. 2026-12-10) on Dec 11:
-  // Today's Target still shows Dec 11 (2 plan, 1 actual); Filtered range shows Dec 7,8,9 working days (6 plan, Dec 10 holiday=0) - 1 actual = 5 pending!
+  // Today's Target still shows Dec 11 (2 plan, 1 actual); Filtered range shows Dec 7..10 (holiday Dec 10 included) = 8 plan - 1 actual = 7 pending!
   const pastRangeRes = await reportsCtrlRange.buildTbmOverallStatus({
     fromDate: "2026-12-07",
     toDate: "2026-12-10",
@@ -1091,9 +1091,9 @@ async function runTests() {
   const blockPastRange = pastRangeRes.lines.find((l) => l.line === "BLOCK");
   assert.strictEqual(blockPastRange.todaysPlan, 2);
   assert.strictEqual(blockPastRange.todaysActual, 1);
-  assert.strictEqual(blockPastRange.cumPlanAod, 6);
+  assert.strictEqual(blockPastRange.cumPlanAod, 8);
   assert.strictEqual(blockPastRange.cumActualAod, 1);
-  assert.strictEqual(blockPastRange.cumPendingAod, 5);
+  assert.strictEqual(blockPastRange.cumPendingAod, 7);
 
   // (d) Range extending into future (2026-12-11 .. 2026-12-15 on asOfDate 2026-12-11):
   // Future days Dec 12..15 must NOT count toward Pending (Pending remains Dec 11 only = 1)

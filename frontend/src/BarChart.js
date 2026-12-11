@@ -658,9 +658,9 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
                 const totalOkNgCount = okCount + ngCount;
                 const isFutureDay = Boolean(entryYMD && entryYMD > todayYMD);
 
-                // Cap pending at today; do not count future scheduled days or unworked holidays as pending.
+                // Cap pending at today; holidays are included as scheduled pending items.
                 let pendingForDay = 0;
-                if (!isFutureDay && !(ddd?.holiday && totalOkNgCount === 0)) {
+                if (!isFutureDay) {
                     pendingForDay =
                         ddd.pendingCount !== undefined && ddd.pendingCount !== null
                             ? (parseInt(ddd.pendingCount, 10) || 0)
@@ -674,19 +674,17 @@ const MultiLevelXAxisBarChart = ({ showModal, setShowModal, chkDate }) => {
                 }
             });
 
-            // Compute a single holiday bar height from the summed non-holiday bar totals so
+            // Compute a single holiday bar height from the summed bar totals so
             // multi-line "All Lines" charts never stack holiday bars N times per line.
-            let maxNonHolidayTotal = 0;
+            let maxBarTotal = 0;
             for (let i = 0; i < labels.length; i++) {
-                if (!dayHasHoliday[i] || dayCompleted[i] > 0) {
-                    maxNonHolidayTotal = Math.max(maxNonHolidayTotal, dayCompleted[i] + dayPending[i]);
-                }
+                maxBarTotal = Math.max(maxBarTotal, dayCompleted[i] + dayPending[i]);
             }
             const holidayPlaceholderHeight =
-                maxNonHolidayTotal > 0 ? roundUpToNearest10(maxNonHolidayTotal) : 2;
+                maxBarTotal > 0 ? roundUpToNearest10(maxBarTotal) : 2;
 
             for (let i = 0; i < labels.length; i++) {
-                if (dayHasHoliday[i] && dayCompleted[i] === 0) {
+                if (dayHasHoliday[i] && dayCompleted[i] === 0 && dayPending[i] === 0) {
                     modifyDataAtIndex(i, 0);
                     modifyLabelPending(i, 0);
                     modifypends(i, 0);
