@@ -1220,6 +1220,119 @@ async function runTests() {
   assert.strictEqual(Array.isArray(httpDetailsRes.body.pendingDetails), true);
   assert.strictEqual(Array.isArray(httpDetailsRes.body.pendingStationSummary), true);
 
+  // 17. headCheckListController uploadImage / saveData / insertData validation & image array normalization
+  const headDocs = [
+    { _id: "item1", line: "General Facility", processNo: "All Area", cycle: "1/1W", images: [] },
+  ];
+  let createdHeadDoc = null;
+  let lastUpdatedHeadArgs = null;
+
+  delete require.cache[require.resolve("../controller/headCheckListController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = {
+    async findById(id) {
+      return headDocs.find((d) => d._id === id) || null;
+    },
+    async findByIdAndUpdate(id, update) {
+      lastUpdatedHeadArgs = { id, update };
+      const idx = headDocs.findIndex((d) => d._id === id);
+      if (idx === -1) return null;
+      headDocs[idx] = { ...headDocs[idx], ...update };
+      return headDocs[idx];
+    },
+    async create(doc) {
+      createdHeadDoc = doc;
+      return doc;
+    },
+  };
+  const cardRaisedId = require.resolve("../mongoSchema/cardRaisedModel");
+  require.cache[cardRaisedId] = { id: cardRaisedId, filename: cardRaisedId, loaded: true, exports: {} };
+
+  let headCtrl;
+  const origLoad10 = Module._load;
+  Module._load = function patchedLoad10(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad10.apply(this, arguments);
+  };
+  try {
+    headCtrl = require("../controller/headCheckListController");
+  } finally {
+    Module._load = origLoad10;
+  }
+
+  // (a) uploadImage rejects missing file with 400
+  const missingFileRes = await makeCall(headCtrl.uploadImage, { body: { _id: "item1" } });
+  assert.strictEqual(missingFileRes.statusCode, 400);
+  assert.strictEqual(missingFileRes.body.success, false);
+
+  // (b) uploadImage succeeds without _id (SmileCardAdd flow)
+  const addUploadRes = await makeCall(headCtrl.uploadImage, {
+    body: {},
+    file: { filename: "170000-tiei.jpg", originalname: "TIEI LOGO-1.jpg" },
+  });
+  assert.strictEqual(addUploadRes.statusCode, 200);
+  assert.strictEqual(addUploadRes.body.file.filename, "170000-tiei.jpg");
+
+  // (c) uploadImage updates existing checkitem when _id is provided (SmileCardModify flow)
+  const modUploadRes = await makeCall(headCtrl.uploadImage, {
+    body: { _id: "item1" },
+    file: { filename: "170001-tiei.jpg", originalname: "TIEI LOGO-1.jpg" },
+  });
+  assert.strictEqual(modUploadRes.statusCode, 200);
+  assert.deepStrictEqual(headDocs[0].images, ["170001-tiei.jpg"]);
+
+  // (d) uploadImage returns 404 for unknown _id
+  const unknownUploadRes = await makeCall(headCtrl.uploadImage, {
+    body: { _id: "nonexistent" },
+    file: { filename: "170002-tiei.jpg", originalname: "TIEI LOGO-1.jpg" },
+  });
+  assert.strictEqual(unknownUploadRes.statusCode, 404);
+
+  // (e) saveData normalizes empty schedule strings cleanly (no NaN) and preserves images array
+  const saveRes = await makeCall(headCtrl.saveData, {
+    body: {
+      _id: "item1",
+      action: "Inspect",
+      criterion: "No leakage",
+      cycle: "1/1W",
+      line: "General Facility",
+      processNo: "All Area",
+      pS: "P",
+      rS: "R",
+      d: "",
+      w: "9999",
+      m: "9999",
+      y: "9999",
+      images: "170001-tiei.jpg",
+      m_spec: JSON.stringify([{ m_lable: "Temp", m_unit: "C", m_criteria: "<50" }]),
+    },
+  });
+  assert.strictEqual(saveRes.statusCode, 200);
+  assert.deepStrictEqual(lastUpdatedHeadArgs.update.d, [9999]);
+  assert.deepStrictEqual(lastUpdatedHeadArgs.update.images, ["170001-tiei.jpg"]);
+  assert.strictEqual(lastUpdatedHeadArgs.update.m_spec.length, 1);
+
+  // (f) insertData converts empty images string to [] instead of [""]
+  const insertRes = await makeCall(headCtrl.insertData, {
+    body: {
+      action: "Inspect",
+      criterion: "No leakage",
+      cycle: "1/1W",
+      line: "General Facility",
+      processNo: "All Area",
+      pS: "P",
+      rS: "R",
+      d: "7",
+      w: "9999",
+      m: "9999",
+      y: "9999",
+      images: "",
+      m_spec: "[]",
+    },
+  });
+  assert.strictEqual(insertRes.statusCode, 200);
+  assert.deepStrictEqual(createdHeadDoc.d, [7]);
+  assert.deepStrictEqual(createdHeadDoc.images, []);
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 

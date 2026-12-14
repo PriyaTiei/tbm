@@ -187,6 +187,18 @@ function SmileCardAdd() {
 
   const uploadImage = (e) => {
     e.preventDefault();
+    if (!selectedFile) {
+      toast.warning("Please select an image file (.png or .jpg) first");
+      return;
+    }
+    const fileName = String(selectedFile.name || "");
+    if (!/\.(png|jpe?g)$/i.test(fileName)) {
+      toast.error(
+        "Failed to upload Image, choose correct Image file with file extension .png/.jpg"
+      );
+      return;
+    }
+
     const formData = new FormData();
 
     formData.append("image", selectedFile);
@@ -194,24 +206,24 @@ function SmileCardAdd() {
     axios
       .post(
         `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/uploadImage`,
-        formData,
-        {
-          headers: { "Content-Type": "Multipart/form-data" },
-        }
+        formData
       )
       .then((result) => {
-        setImagesNew(result.data.file.filename);
-        if (result.data.success) {
+        const uploadedFilename = result?.data?.file?.filename;
+        if (uploadedFilename) {
+          setImagesNew(uploadedFilename);
+        }
+        if (result?.data?.success) {
           toast.success(
-            `Image uploaded successfully, Name of file ${result.data.file.filename}`
+            `Image uploaded successfully, Name of file ${uploadedFilename}`
           );
         }
       })
       .catch((err) => {
-
-        toast.success(
-          `Failed to upload Image, choose correct Image file with file extension .png/.jpg`
-        );
+        const errMsg =
+          err?.response?.data?.message ||
+          "Failed to upload Image, choose correct Image file with file extension .png/.jpg";
+        toast.error(errMsg);
       });
   };
 
@@ -221,9 +233,9 @@ function SmileCardAdd() {
       e.preventDefault();
       const formData = new FormData();
 
-      let labelUnitss = labelUnits.filter(item => {
-        return !(item.m_label === undefined && item.m_unit === "" && item.m_criteria === "");
-      });
+      let labelUnitss = labelUnits.filter((item) =>
+        Boolean(item && (item.m_lable || item.m_label || item.m_unit || item.m_criteria))
+      );
 
       // formData.append("image", selectedFile);
 
@@ -271,20 +283,13 @@ function SmileCardAdd() {
       axios
         .post(
           `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/insertData`,
-          formData,
-          {
-            headers: { "Content-Type": "Multipart/form-data" },
-          }
+          formData
         )
         .then((result) => {
           toast.success(`Data uploaded successfully`);
         })
         .catch((err) => {
-
-          toast.error(
-            err.response.data.message
-            // `failed to upload data, Fill all data with correct Data type`
-          );
+          toast.error(err?.response?.data?.message || `Failed to upload data, ${err.message}`);
         });
     } else {
       toast.error("Add all required fields")
@@ -741,6 +746,7 @@ function SmileCardAdd() {
                   <input
                     type="file"
                     id="uploadImage"
+                    accept=".png,.jpg,.jpeg,image/png,image/jpeg"
                     className="form-control tbm-input"
                     style={{ maxWidth: "260px" }}
                     onChange={selectedFileHandler}
