@@ -1333,6 +1333,35 @@ async function runTests() {
   assert.deepStrictEqual(createdHeadDoc.d, [7]);
   assert.deepStrictEqual(createdHeadDoc.images, []);
 
+  // (g) removeImage clears stored images on existing checkitem & unlinks disk file
+  const fsMod = require("fs");
+  const pathMod = require("path");
+  const testUploadDir = pathMod.resolve(pathMod.join(__dirname, "../public/images"));
+  fsMod.mkdirSync(testUploadDir, { recursive: true });
+  const tempFilePath = pathMod.join(testUploadDir, "170001-tiei.jpg");
+  fsMod.writeFileSync(tempFilePath, "fake-image-bytes");
+
+  const removeModRes = await makeCall(headCtrl.removeImage, {
+    body: { _id: "item1", filename: "170001-tiei.jpg" },
+  });
+  assert.strictEqual(removeModRes.statusCode, 200);
+  assert.deepStrictEqual(headDocs[0].images, []);
+  assert.strictEqual(fsMod.existsSync(tempFilePath), false);
+
+  // (h) removeImage works without _id (SmileCardAdd cleanup) and returns 404 for unknown _id
+  const tempAddFile = pathMod.join(testUploadDir, "170000-tiei.jpg");
+  fsMod.writeFileSync(tempAddFile, "fake-image-bytes");
+  const removeAddRes = await makeCall(headCtrl.removeImage, {
+    body: { filename: "170000-tiei.jpg" },
+  });
+  assert.strictEqual(removeAddRes.statusCode, 200);
+  assert.strictEqual(fsMod.existsSync(tempAddFile), false);
+
+  const removeMissingRes = await makeCall(headCtrl.removeImage, {
+    body: { _id: "nonexistent", filename: "x.jpg" },
+  });
+  assert.strictEqual(removeMissingRes.statusCode, 404);
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 

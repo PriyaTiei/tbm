@@ -812,6 +812,8 @@
 // });
 
 
+const fs = require("fs");
+const path = require("path");
 const catchAsyncError = require("../middleware/catchAsyncError");
 const HeadModel = require("../mongoSchema/chekItemModel");
 const ApiFeatureHead = require("../util/apiFeatureHead");
@@ -819,6 +821,24 @@ const ErrorHandler = require("../util/errorHandling");
 const mongoose = require('mongoose');
 const PendingTask = require("../mongoSchema/pendingTaskModel");
 const CardRaisedModel = require("../mongoSchema/cardRaisedModel");
+
+const IMAGE_UPLOAD_DIR = path.resolve(path.join(__dirname, "../public/images"));
+
+function removeUploadedImageFile(filename) {
+  const safeName = filename ? path.basename(String(filename).trim()) : "";
+  if (!safeName || safeName === "." || safeName === ".." || safeName === "undefined" || safeName === "null") {
+    return;
+  }
+  const filePath = path.resolve(IMAGE_UPLOAD_DIR, safeName);
+  if (!filePath.startsWith(IMAGE_UPLOAD_DIR + path.sep)) return;
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch (err) {
+    console.warn("Could not delete image file from disk:", err.message);
+  }
+}
 
 async function addMeassurementFieldSpec(headCheckList) {
   /*
@@ -1512,6 +1532,51 @@ exports.uploadImage = catchAsyncError(async (req, res, next) => {
     return res.status(400).json({
       success: false,
       message: "image upload Failed",
+    });
+  }
+});
+
+exports.removeImage = catchAsyncError(async (req, res, next) => {
+  const rawId = req.body?._id ?? req.query?._id ?? req.params?.id;
+  const rawFilename = req.body?.filename ?? req.query?.filename;
+  const _id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+
+  if (!_id || _id === "undefined" || _id === "null") {
+    if (rawFilename) {
+      parseImagesArray(rawFilename).forEach(removeUploadedImageFile);
+    }
+    return res.status(200).json({
+      success: true,
+      message: "Image removed successfully",
+    });
+  }
+
+  try {
+    const existingDoc = await HeadModel.findById(_id);
+    if (!existingDoc) {
+      return res.status(404).json({
+        success: false,
+        message: "Check item not found",
+      });
+    }
+
+    const filesToDelete = new Set([
+      ...parseImagesArray(existingDoc.images),
+      ...parseImagesArray(rawFilename),
+    ]);
+
+    await HeadModel.findByIdAndUpdate(_id, { images: [] }, { new: true });
+    filesToDelete.forEach(removeUploadedImageFile);
+
+    return res.status(200).json({
+      success: true,
+      message: "Image removed successfully",
+    });
+  } catch (err) {
+    console.log("removeImage error:", err);
+    return res.status(400).json({
+      success: false,
+      message: "Failed to remove image",
     });
   }
 });
