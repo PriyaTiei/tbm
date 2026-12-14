@@ -292,6 +292,42 @@ const resolveItemStartYMD = (item, { fromYMD, targetYMD, lookbackFloorYMD, targe
 /**
  * Compute live overdue items per (missed scheduled date, checkItem) from checkitems minus dailystatus.
  */
+const extractCheckItemMetrics = (item, latestStatus = null) => {
+  let latestActualValue = "N/A";
+  let lastCompletedDate = "N/A";
+
+  if (latestStatus) {
+    if (Array.isArray(latestStatus.m_spec) && latestStatus.m_spec.length > 0) {
+      const values = latestStatus.m_spec
+        .map((spec) => spec.m_value)
+        .filter((val) => val !== null && val !== undefined && val !== "")
+        .join(", ");
+      latestActualValue = values || "N/A";
+    }
+    lastCompletedDate = latestStatus.checkedAt || latestStatus.updatedAt || "N/A";
+  }
+
+  const mSpec = Array.isArray(item?.m_spec) ? item.m_spec : [];
+  const measurement =
+    mSpec.map((spec) => `${spec.m_lable || ""}(${spec.m_unit || ""})`).join(", ") || "N/A";
+  const standardValue =
+    item?.criterion ||
+    (mSpec.length
+      ? mSpec
+          .map((spec) => spec.m_criteria || "")
+          .filter(Boolean)
+          .join(", ")
+      : "") ||
+    "N/A";
+
+  return {
+    measurement,
+    standardValue,
+    latestActualValue,
+    lastCompletedDate,
+  };
+};
+
 const computeLivePendingData = async ({
   CheckItemModel,
   DailyStatusModel,
@@ -439,19 +475,12 @@ const computeLivePendingData = async ({
     else if (lineName === "Crank") totalCountCrank += 1;
     else if (lineName === "Head") totalCountHead += 1;
 
-    let latestActualValue = "N/A";
-    let lastCompletedDate = "N/A";
-
-    if (latestStatus) {
-      if (Array.isArray(latestStatus.m_spec) && latestStatus.m_spec.length > 0) {
-        const values = latestStatus.m_spec
-          .map((spec) => spec.m_value)
-          .filter((val) => val !== null && val !== undefined && val !== "")
-          .join(", ");
-        latestActualValue = values || "N/A";
-      }
-      lastCompletedDate = latestStatus.checkedAt || latestStatus.updatedAt || "N/A";
-    }
+    const {
+      measurement,
+      standardValue,
+      latestActualValue,
+      lastCompletedDate,
+    } = extractCheckItemMetrics(item, latestStatus);
 
     if (!lineGroups[lineName]) {
       lineGroups[lineName] = {};
@@ -459,19 +488,6 @@ const computeLivePendingData = async ({
     if (!lineGroups[lineName][processNo]) {
       lineGroups[lineName][processNo] = [];
     }
-
-    const mSpec = Array.isArray(item.m_spec) ? item.m_spec : [];
-    const measurement =
-      mSpec.map((spec) => `${spec.m_lable || ""}(${spec.m_unit || ""})`).join(", ") || "N/A";
-    const standardValue =
-      item.criterion ||
-      (mSpec.length
-        ? mSpec
-            .map((spec) => spec.m_criteria || "")
-            .filter(Boolean)
-            .join(", ")
-        : "") ||
-      "N/A";
 
     lineGroups[lineName][processNo].push({
       id: `${itemIdStr}_${pendingYMD}`,
@@ -566,5 +582,6 @@ module.exports = {
   isItemScheduledForDate,
   buildEntryForMonthQueries,
   resolveItemStartYMD,
+  extractCheckItemMetrics,
   computeLivePendingData,
 };
