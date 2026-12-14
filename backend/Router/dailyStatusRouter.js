@@ -9,6 +9,7 @@ const {
   getTrendDailyStatus,
   removeDailyStatus,
   getDailyStatusByCheckItem,
+  exportCompletedTasksCsv,
   getGraphData,
   changeVerified,
   generateDailyGraph,
@@ -21,6 +22,7 @@ const dailyStatusRouter = express.Router();
 
 dailyStatusRouter.route("/entry").post(createDailyStatus);
 dailyStatusRouter.route("/dailyStatusByCheckItem").get(getDailyStatusByCheckItem);
+dailyStatusRouter.route("/exportCompleted").get(exportCompletedTasksCsv);
 dailyStatusRouter.route("/removeEntry").post(deleteDailyStatus);
 dailyStatusRouter.route("/").get(getDailyStatusAll);
 dailyStatusRouter

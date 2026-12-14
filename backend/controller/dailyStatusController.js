@@ -12,7 +12,10 @@ const AbnormalityModel = require("../mongoSchema/abnormalityModel");
 const CardRaisedModel = require("../mongoSchema/cardRaisedModel");
 var mongoose = require('mongoose');
 const {
+  IST_OFFSET_MS,
   normalizeYMD,
+  eachYMDInRange,
+  buildEntryForMonthQueries,
   buildCheckItemMatchCriteria,
   escapeRegex,
 } = require("../util/pendingCalculator");
@@ -412,30 +415,61 @@ exports.getDailyStatusAll = catchAsyncError(async (req, res, next) => {
 //   });
 // });
 
-exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
-  const { checkItem, byData, result, limit, page, date } = req.query;
+const formatCsvMeasurementValue = (item) => {
+  if (item?.value !== undefined && item?.value !== null && String(item.value).trim() !== "") {
+    return String(item.value);
+  }
+  if (Array.isArray(item?.m_spec) && item.m_spec.length > 0) {
+    const vals = item.m_spec
+      .map((s) =>
+        s && s.m_value !== undefined && s.m_value !== null && s.m_value !== ""
+          ? `${s.m_lable ? s.m_lable + ": " : ""}${s.m_value}${s.m_unit ? " " + s.m_unit : ""}`
+          : ""
+      )
+      .filter(Boolean);
+    if (vals.length > 0) return vals.join(", ");
+  }
+  return "-";
+};
 
-  const limitNum = Math.min(500, Math.max(10, parseInt(limit, 10) || 100));
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const skip = (pageNum - 1) * limitNum;
+const formatISTDateTime = (val) => {
+  if (!val) return "--";
+  const dt = new Date(val);
+  if (isNaN(dt.getTime())) return "--";
+  const ist = new Date(dt.getTime() + IST_OFFSET_MS);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(ist.getUTCDate()).padStart(2, "0");
+  const hh = String(ist.getUTCHours()).padStart(2, "0");
+  const mm = String(ist.getUTCMinutes()).padStart(2, "0");
+  const ss = String(ist.getUTCSeconds()).padStart(2, "0");
+  return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+};
 
+const escapeCsvCell = (val) => {
+  if (val === null || val === undefined) return "";
+  const cleaned = String(val).replace(/\r?\n/g, " ");
+  if (/[",\r\n]/.test(cleaned)) {
+    return `"${cleaned.replace(/"/g, '""')}"`;
+  }
+  return cleaned;
+};
+
+const toCsvRow = (cells) => cells.map(escapeCsvCell).join(",") + "\r\n";
+
+async function prepareDailyStatusHistoryQuery(query = {}) {
+  const { checkItem, byData, result, date, fromDate, toDate, verification } = query;
   const filter = {};
   const checkItemMap = new Map();
 
   if (byData === "yes") {
-    const itemCriteria = buildCheckItemMatchCriteria(req.query);
+    const itemCriteria = buildCheckItemMatchCriteria(query);
     const activeItems = await HeadModel.find(itemCriteria)
       .select("_id line processNo workDetail cardNo pS rS group")
       .lean();
 
     if (!activeItems || activeItems.length === 0) {
-      return res.status(200).json({
-        success: true,
-        total: 0,
-        page: pageNum,
-        totalPages: 0,
-        dailyStatusAll: [],
-      });
+      return { empty: true, filter, checkItemMap, fromYMD: null, toYMD: null, needsJsDateFilter: false };
     }
 
     activeItems.forEach((it) => checkItemMap.set(String(it._id), it));
@@ -447,13 +481,7 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
       checkItem === "null" ||
       String(checkItem).trim() === ""
     ) {
-      return res.status(200).json({
-        success: true,
-        total: 0,
-        page: pageNum,
-        totalPages: 0,
-        dailyStatusAll: [],
-      });
+      return { empty: true, filter, checkItemMap, fromYMD: null, toYMD: null, needsJsDateFilter: false };
     }
 
     let checkItemObjId;
@@ -461,13 +489,7 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
       checkItemObjId = ObjectId(checkItem);
     } catch (err) {
       console.warn("Invalid checkItem ObjectId in getDailyStatusByCheckItem:", checkItem);
-      return res.status(200).json({
-        success: true,
-        total: 0,
-        page: pageNum,
-        totalPages: 0,
-        dailyStatusAll: [],
-      });
+      return { empty: true, filter, checkItemMap, fromYMD: null, toYMD: null, needsJsDateFilter: false };
     }
 
     const activeItem = await HeadModel.findOne({
@@ -478,13 +500,7 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
       .lean();
 
     if (!activeItem) {
-      return res.status(200).json({
-        success: true,
-        total: 0,
-        page: pageNum,
-        totalPages: 0,
-        dailyStatusAll: [],
-      });
+      return { empty: true, filter, checkItemMap, fromYMD: null, toYMD: null, needsJsDateFilter: false };
     }
 
     checkItemMap.set(String(activeItem._id), activeItem);
@@ -492,30 +508,120 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
   }
 
   if (result && result !== "All" && result !== "ALL" && result !== "") {
-    filter.result = {
-      $regex: new RegExp(`^${escapeRegex(String(result).trim())}$`, "i"),
-    };
+    const upperRes = String(result).trim().toUpperCase();
+    if (upperRes === "OK" || upperRes === "PASS") {
+      filter.result = { $in: ["OK", "PASS", "ok", "pass"] };
+    } else if (upperRes === "NG" || upperRes === "FAIL") {
+      filter.result = { $in: ["NG", "FAIL", "ng", "fail"] };
+    } else {
+      filter.result = {
+        $regex: new RegExp(`^${escapeRegex(String(result).trim())}$`, "i"),
+      };
+    }
   } else {
     filter.result = { $in: VALID_JUDGEMENT_RESULTS };
   }
 
-  if (date && date !== "undefined" && date !== "null" && String(date).trim() !== "") {
-    const normalizedDate = normalizeYMD(date);
-    if (normalizedDate) {
-      filter.entryFor = { $in: buildEntryForVariants(normalizedDate) };
+  if (verification === "VERIFIED") {
+    filter.$or = [{ tl: true }, { gl: true }];
+  } else if (verification === "UNVERIFIED") {
+    filter.$or = [{ tl: { $ne: true } }, { gl: { $ne: true } }];
+  }
+
+  let fromYMD = normalizeYMD(fromDate);
+  let toYMD = normalizeYMD(toDate);
+  if (fromYMD && toYMD && fromYMD > toYMD) {
+    [fromYMD, toYMD] = [toYMD, fromYMD];
+  }
+  if (!fromYMD && !toYMD && date && date !== "undefined" && date !== "null" && String(date).trim() !== "") {
+    const singleYMD = normalizeYMD(date);
+    if (singleYMD) {
+      fromYMD = singleYMD;
+      toYMD = singleYMD;
     } else {
       filter.entryFor = date;
     }
   }
 
-  const [rawDailyStatusAll, totalCount] = await Promise.all([
-    DailyStatusModel.find(filter)
+  let needsJsDateFilter = false;
+  if (fromYMD && toYMD) {
+    const dateList = eachYMDInRange(fromYMD, toYMD);
+    if (dateList.length > 0 && dateList.length <= 45) {
+      const variants = new Set();
+      dateList.forEach((dp) => {
+        buildEntryForVariants(dp.ymd).forEach((v) => variants.add(v));
+      });
+      filter.entryFor = { $in: Array.from(variants) };
+    } else {
+      needsJsDateFilter = true;
+      const monthConds = buildEntryForMonthQueries(fromYMD, toYMD);
+      if (monthConds.length > 0 && monthConds.length <= 96) {
+        if (filter.$or) {
+          filter.$and = [{ $or: filter.$or }, { $or: monthConds }];
+          delete filter.$or;
+        } else {
+          filter.$or = monthConds;
+        }
+      }
+    }
+  } else if (fromYMD || toYMD) {
+    needsJsDateFilter = true;
+  }
+
+  return { empty: false, filter, checkItemMap, fromYMD, toYMD, needsJsDateFilter };
+}
+
+const matchesEntryRange = (doc, fromYMD, toYMD) => {
+  if (!fromYMD && !toYMD) return true;
+  const docYMD = normalizeYMD(doc.entryFor) || normalizeYMD(doc.checkedAt);
+  if (!docYMD) return false;
+  if (fromYMD && docYMD < fromYMD) return false;
+  if (toYMD && docYMD > toYMD) return false;
+  return true;
+};
+
+exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
+  const { limit, page } = req.query;
+  const limitNum = Math.min(500, Math.max(10, parseInt(limit, 10) || 100));
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const skip = (pageNum - 1) * limitNum;
+
+  const { empty, filter, checkItemMap, fromYMD, toYMD, needsJsDateFilter } =
+    await prepareDailyStatusHistoryQuery(req.query);
+
+  if (empty) {
+    return res.status(200).json({
+      success: true,
+      total: 0,
+      page: pageNum,
+      totalPages: 0,
+      dailyStatusAll: [],
+    });
+  }
+
+  let rawDailyStatusAll = [];
+  let totalCount = 0;
+
+  if (!needsJsDateFilter) {
+    const [docs, count] = await Promise.all([
+      DailyStatusModel.find(filter)
+        .sort({ checkedAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
+      DailyStatusModel.countDocuments(filter),
+    ]);
+    rawDailyStatusAll = docs;
+    totalCount = count;
+  } else {
+    // Wide date range (>45 days or single-sided bound): filter entryYMD precisely before paginating
+    const docs = await DailyStatusModel.find(filter)
       .sort({ checkedAt: -1, _id: -1 })
-      .skip(skip)
-      .limit(limitNum)
-      .lean(),
-    DailyStatusModel.countDocuments(filter),
-  ]);
+      .lean();
+    const matched = docs.filter((doc) => matchesEntryRange(doc, fromYMD, toYMD));
+    totalCount = matched.length;
+    rawDailyStatusAll = matched.slice(skip, skip + limitNum);
+  }
 
   const dailyStatusAll = rawDailyStatusAll.map((doc) => {
     const ci = checkItemMap.get(String(doc.checkItem));
@@ -542,6 +648,168 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
     totalPages: Math.ceil(totalCount / limitNum),
     dailyStatusAll,
   });
+});
+
+exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
+  const { byData, search } = req.query;
+  const searchLower = search ? String(search).trim().toLowerCase() : "";
+
+  const { empty, filter, checkItemMap, fromYMD, toYMD, needsJsDateFilter } =
+    await prepareDailyStatusHistoryQuery(req.query);
+
+  const dateSuffix =
+    fromYMD && toYMD
+      ? `_${fromYMD}_to_${toYMD}`
+      : fromYMD
+      ? `_from_${fromYMD}`
+      : toYMD
+      ? `_to_${toYMD}`
+      : `_ALL_${normalizeYMD(new Date()) || "export"}`;
+
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="Completed_Tasks${dateSuffix}.csv"`
+  );
+
+  const headers =
+    byData === "yes"
+      ? [
+          "S.No",
+          "Entry Date",
+          "Area / Line",
+          "Sub Area / OP No",
+          "Card No",
+          "Work Detail",
+          "Result",
+          "Value",
+          "Remarks",
+          "Checked By",
+          "Checked At",
+          "TL Verified",
+          "TL Comment",
+          "GL Verified",
+          "GL Comment",
+        ]
+      : [
+          "S.No",
+          "Entry Date",
+          "Result",
+          "Value",
+          "Remarks",
+          "Checked By",
+          "Checked At",
+          "TL Verified",
+          "TL Comment",
+          "GL Verified",
+          "GL Comment",
+        ];
+
+  res.write("\uFEFF" + toCsvRow(headers));
+
+  if (empty) {
+    res.end();
+    return;
+  }
+
+  let aborted = false;
+  let cursor = null;
+  req.on("close", () => {
+    aborted = true;
+    if (cursor && typeof cursor.close === "function") {
+      cursor.close().catch(() => {});
+    }
+  });
+
+  const queryExec = DailyStatusModel.find(filter)
+    .select("checkItem entryFor checkedAt result value m_spec remarks checkedBy tl tlComment gl glComment")
+    .sort({ checkedAt: -1, _id: -1 })
+    .lean();
+
+  const iterable =
+    typeof queryExec.cursor === "function"
+      ? (cursor = queryExec.cursor({ batchSize: 1000 }))
+      : await queryExec;
+
+  let rowIdx = 0;
+  let chunk = "";
+  let linesInChunk = 0;
+
+  for await (const doc of iterable) {
+    if (aborted) break;
+    if (needsJsDateFilter && !matchesEntryRange(doc, fromYMD, toYMD)) continue;
+
+    const ci = checkItemMap.get(String(doc.checkItem)) || {};
+    const entryDate = normalizeYMD(doc.entryFor) || normalizeYMD(doc.checkedAt) || "--";
+    const valueText = formatCsvMeasurementValue(doc);
+
+    if (searchLower) {
+      const matchesSearch =
+        String(doc.checkedBy || "").toLowerCase().includes(searchLower) ||
+        String(doc.remarks || "").toLowerCase().includes(searchLower) ||
+        valueText.toLowerCase().includes(searchLower) ||
+        entryDate.toLowerCase().includes(searchLower) ||
+        String(ci.line || "").toLowerCase().includes(searchLower) ||
+        String(ci.processNo || "").toLowerCase().includes(searchLower) ||
+        String(ci.workDetail || "").toLowerCase().includes(searchLower);
+      if (!matchesSearch) continue;
+    }
+
+    rowIdx += 1;
+    const checkedTime = formatISTDateTime(doc.checkedAt);
+    const tlLabel = doc.tl ? "Verified" : "Not Verified";
+    const glLabel = doc.gl ? "Verified" : "Not Verified";
+
+    const cells =
+      byData === "yes"
+        ? [
+            rowIdx,
+            entryDate,
+            ci.line || "--",
+            ci.processNo || "--",
+            ci.cardNo || "--",
+            ci.workDetail || "--",
+            doc.result || "--",
+            valueText,
+            doc.remarks || "--",
+            doc.checkedBy || "--",
+            checkedTime,
+            tlLabel,
+            doc.tlComment || "",
+            glLabel,
+            doc.glComment || "",
+          ]
+        : [
+            rowIdx,
+            entryDate,
+            doc.result || "--",
+            valueText,
+            doc.remarks || "--",
+            doc.checkedBy || "--",
+            checkedTime,
+            tlLabel,
+            doc.tlComment || "",
+            glLabel,
+            doc.glComment || "",
+          ];
+
+    chunk += toCsvRow(cells);
+    linesInChunk += 1;
+
+    if (linesInChunk >= 200) {
+      res.write(chunk);
+      chunk = "";
+      linesInChunk = 0;
+    }
+  }
+
+  if (!aborted && chunk.length > 0) {
+    res.write(chunk);
+  }
+  if (!aborted) {
+    res.end();
+  }
 });
 
 // Aggregare method not used yet
