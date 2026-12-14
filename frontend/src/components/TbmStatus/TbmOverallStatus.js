@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import axios from "axios";
-import * as XLSX from "xlsx";
+import { saveAs } from "file-saver";
 import "./TbmOverallStatus.css";
 import { getActivePlantInfo } from "../../config/plantEquipmentMaster";
+import {
+  buildTbmDashboardWorkbook,
+  deriveDashboardView,
+  normalizeFallbackPendingData,
+} from "./tbmDashboardExport";
 
 export default function TbmOverallStatus() {
   const location = useLocation();
@@ -30,6 +35,7 @@ export default function TbmOverallStatus() {
   const isDateRange = fromDate !== toDate;
 
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(null);
   const [dashboardData, setDashboardData] = useState(null);
 
@@ -204,115 +210,23 @@ export default function TbmOverallStatus() {
     fetchData();
   }, [fetchData, location.key]);
 
-  const availableLines = useMemo(() => {
-    const all = dashboardData?.lines || [];
-    if (!isUtilityOrFacility) return all;
-    // Never show hardcoded 3C machining placeholder rows when viewing Utility or Facility.
-    return all.filter((row) => Boolean(row && row.line));
-  }, [dashboardData, isUtilityOrFacility]);
-
-  const effectiveLineFilter = useMemo(() => {
-    if (lineFilter === "ALL") return "ALL";
-    if (!isUtilityOrFacility && (lineFilter === "3C" || lineFilter === "ASSEMBLY")) {
-      return lineFilter;
-    }
-    return availableLines.some((row) => row.line === lineFilter) ? lineFilter : "ALL";
-  }, [lineFilter, isUtilityOrFacility, availableLines]);
-
-  // Group lines into Machining (3C) vs Assembly on Production, or keep plant/area list on Utility/Facility
   const {
+    availableLines,
+    effectiveLineFilter,
     machiningLines,
     assemblyLines,
     visibleLines,
     machiningTotals,
     assemblyTotals,
     computedTotals,
-  } = useMemo(() => {
-    const calcTotal = (lineArr) => {
-      return lineArr.reduce(
-        (acc, row) => ({
-          todaysPlan: acc.todaysPlan + (row.todaysPlan || 0),
-          todaysActual: acc.todaysActual + (row.todaysActual || 0),
-          cumPlanAod: acc.cumPlanAod + (row.cumPlanAod || 0),
-          cumActualAod: acc.cumActualAod + (row.cumActualAod || 0),
-          cumPendingAod: acc.cumPendingAod + (row.cumPendingAod || 0),
-        }),
-        {
-          todaysPlan: 0,
-          todaysActual: 0,
-          cumPlanAod: 0,
-          cumActualAod: 0,
-          cumPendingAod: 0,
-        }
-      );
-    };
-
-    if (isUtilityOrFacility) {
-      const active =
-        effectiveLineFilter === "ALL"
-          ? availableLines
-          : availableLines.filter((l) => l.line === effectiveLineFilter);
-      return {
-        machiningLines: [],
-        assemblyLines: [],
-        visibleLines: active,
-        machiningTotals: calcTotal([]),
-        assemblyTotals: calcTotal([]),
-        computedTotals: calcTotal(active),
-      };
-    }
-
-    const is3C = (lineStr) => {
-      const lower = String(lineStr || "").toLowerCase();
-      if (lower.includes("assembly")) return false;
-      return lower.includes("block") || lower.includes("crank") || lower.includes("head");
-    };
-
-    const mLines = availableLines.filter((l) => is3C(l.line));
-    const aLines = availableLines.filter((l) => !is3C(l.line));
-
-    let active;
-    if (effectiveLineFilter === "3C") {
-      active = mLines;
-    } else if (effectiveLineFilter === "ASSEMBLY") {
-      active = aLines;
-    } else {
-      active = availableLines;
-    }
-
-    return {
-      machiningLines: mLines,
-      assemblyLines: aLines,
-      visibleLines: active,
-      machiningTotals: calcTotal(mLines),
-      assemblyTotals: calcTotal(aLines),
-      computedTotals: calcTotal(active),
-    };
-  }, [availableLines, effectiveLineFilter, isUtilityOrFacility]);
-
-  // Dynamic Table 2 Columns based on active filter and page type
-  const table2Columns = useMemo(() => {
-    if (isUtilityOrFacility) {
-      return visibleLines.map((l) => l.line);
-    }
-    if (effectiveLineFilter === "3C") {
-      return machiningLines.length > 0 ? machiningLines.map((l) => l.line) : ["BLOCK", "CRANK", "HEAD"];
-    }
-    if (effectiveLineFilter === "ASSEMBLY") {
-      return assemblyLines.map((l) => l.line);
-    }
-    // ALL: show 3C lines first, then assembly lines
-    return [...machiningLines.map((l) => l.line), ...assemblyLines.map((l) => l.line)];
-  }, [isUtilityOrFacility, visibleLines, effectiveLineFilter, machiningLines, assemblyLines]);
-
-  const todaysCompletedMap = dashboardData?.todaysTbmStatus?.todaysCompleted || {};
-  const otherDaysCompletedMap = dashboardData?.todaysTbmStatus?.otherDaysCompleted || {};
-
-  const table2Totals = useMemo(() => {
-    const todays = table2Columns.reduce((sum, col) => sum + (todaysCompletedMap[col] || 0), 0);
-    const other = table2Columns.reduce((sum, col) => sum + (otherDaysCompletedMap[col] || 0), 0);
-    return { todays, other };
-  }, [table2Columns, todaysCompletedMap, otherDaysCompletedMap]);
+    table2Columns,
+    todaysCompletedMap,
+    otherDaysCompletedMap,
+    table2Totals,
+  } = useMemo(
+    () => deriveDashboardView(dashboardData, { lineFilter, isUtilityOrFacility }),
+    [dashboardData, lineFilter, isUtilityOrFacility]
+  );
 
   const actualTodayStr = dashboardData?.todayDate || getTodayStr();
   const selectedRangeLabel = isDateRange ? `${fromDate} to ${toDate}` : fromDate;
@@ -329,74 +243,98 @@ export default function TbmOverallStatus() {
     </tr>
   );
 
-  // Export matching Excel Workbook
-  const handleExportExcel = () => {
-    if (!dashboardData) return;
+  // Export multi-sheet Excel Workbook (Overall Status + Pending Station Summary + Pending Task Details)
+  const handleExportExcel = async () => {
+    if (!dashboardData || exporting) return;
+    setExporting(true);
 
-    const wb = XLSX.utils.book_new();
+    try {
+      let exportDashboardData = dashboardData;
 
-    const wsData = [
-      ["TBM DASHBOARD"],
-      [],
-      ["FROM DATE", fromDate],
-      ["TO DATE", toDate],
-      ["DEPARTMENT", department === "P"
-        ? (isUtilityOrFacility ? "Inhouse" : "Maintenance (TBM)")
-        : (isUtilityOrFacility ? "Vendor" : "Production (Smile Card)")],
-      ["FILTER VIEW", effectiveLineFilter === "ALL" ? allFilterLabel : effectiveLineFilter],
-      [],
-      [
+      try {
+        const res = await axios.get(`${apiBaseUrl}/reports/overallTbmStatus`, {
+          params: {
+            fromDate,
+            toDate,
+            pS: department,
+            plant,
+            includeDetails: true,
+          },
+          timeout: 30000,
+        });
+        if (res.data && res.data.success) {
+          exportDashboardData = res.data;
+          setDashboardData(res.data);
+        }
+      } catch (detailErr) {
+        console.warn("Failed to load backend pending details for export:", detailErr.message);
+      }
+
+      if (!Array.isArray(exportDashboardData?.pendingDetails)) {
+        const rangeStart = fromDate <= toDate ? fromDate : toDate;
+        const rangeEnd = fromDate <= toDate ? toDate : fromDate;
+        const effectivePendingEnd = rangeEnd > actualTodayStr ? actualTodayStr : rangeEnd;
+
+        if (rangeStart <= actualTodayStr) {
+          try {
+            const pendingRes = await axios.get(`${apiBaseUrl}/pendingTasks/all`, {
+              params: {
+                pS: department,
+                fromDate: rangeStart,
+                toDate: effectivePendingEnd,
+              },
+              timeout: 30000,
+            });
+            const normalized = normalizeFallbackPendingData(pendingRes.data?.pendingData || [], {
+              isUtilityOrFacility,
+              todayYMD: actualTodayStr,
+            });
+            exportDashboardData = {
+              ...exportDashboardData,
+              ...normalized,
+            };
+          } catch (fallbackErr) {
+            console.warn("Fallback /pendingTasks/all export fetch failed:", fallbackErr.message);
+          }
+        } else {
+          exportDashboardData = {
+            ...exportDashboardData,
+            pendingDetails: [],
+            pendingStationSummary: [],
+          };
+        }
+      }
+
+      const workbook = await buildTbmDashboardWorkbook({
+        dashboardData: exportDashboardData,
+        fromDate,
+        toDate,
+        department,
+        plant,
+        isUtilityOrFacility,
         entityLabel,
-        `Todays plan (${actualTodayStr})`,
-        `Todays actual (${actualTodayStr})`,
-        `Plan (${selectedRangeLabel})`,
-        `Actual (${selectedRangeLabel})`,
-        `Pending (${selectedRangeLabel})`,
-      ],
-    ];
+        allFilterLabel,
+        sectionLabel,
+        lineFilter,
+        actualTodayStr: exportDashboardData?.todayDate || actualTodayStr,
+        selectedRangeLabel,
+        isSelectedToday,
+      });
 
-    visibleLines.forEach((row) => {
-      wsData.push([
-        row.line,
-        row.todaysPlan,
-        row.todaysActual,
-        row.cumPlanAod,
-        row.cumActualAod,
-        row.cumPendingAod,
-      ]);
-    });
-
-    wsData.push([
-      `TOTAL (${effectiveLineFilter === "ALL" ? allFilterLabel : effectiveLineFilter})`,
-      computedTotals.todaysPlan,
-      computedTotals.todaysActual,
-      computedTotals.cumPlanAod,
-      computedTotals.cumActualAod,
-      computedTotals.cumPendingAod,
-    ]);
-
-    wsData.push([]);
-    wsData.push([isSelectedToday ? "Todays TBM STATUS" : `TBM STATUS (${selectedRangeLabel})`]);
-
-    const cols = ["Status Category", ...table2Columns, "TOTAL"];
-    wsData.push(cols);
-
-    wsData.push([
-      isSelectedToday ? "Todays: No of TBMs completed" : "In-Period: No of TBMs completed",
-      ...table2Columns.map((c) => todaysCompletedMap[c] || 0),
-      table2Totals.todays,
-    ]);
-
-    wsData.push([
-      "Other days: No of TBMs completed",
-      ...table2Columns.map((c) => otherDaysCompletedMap[c] || 0),
-      table2Totals.other,
-    ]);
-
-    const ws = XLSX.utils.aoa_to_sheet(wsData);
-    XLSX.utils.book_append_sheet(wb, ws, "overall status");
-    const filename = isDateRange ? `TBM_Dashboard_${fromDate}_to_${toDate}.xlsx` : `TBM_Dashboard_${fromDate}.xlsx`;
-    XLSX.writeFile(wb, filename);
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const filename = isDateRange
+        ? `TBM_Dashboard_${fromDate}_to_${toDate}.xlsx`
+        : `TBM_Dashboard_${fromDate}.xlsx`;
+      saveAs(blob, filename);
+    } catch (exportErr) {
+      console.error("Failed to export TBM Dashboard Excel:", exportErr);
+      setError("Failed to generate Excel export. Please try again.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -552,8 +490,8 @@ export default function TbmOverallStatus() {
             </button>
           </div>
 
-          <button className="excel-btn excel-btn-success" onClick={handleExportExcel} disabled={loading}>
-            <i className="bi bi-file-earmark-excel"></i> Export
+          <button className="excel-btn excel-btn-success" onClick={handleExportExcel} disabled={loading || exporting}>
+            <i className="bi bi-file-earmark-excel"></i> {exporting ? "Exporting..." : "Export"}
           </button>
         </div>
       </div>

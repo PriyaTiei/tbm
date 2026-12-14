@@ -944,7 +944,7 @@ async function runTests() {
   }
 
   const utilDashboardRes = await makeCall(reportsCtrlUtil.getTbmOverallStatus, {
-    query: { fromDate: "2026-12-11", toDate: "2026-12-11", pS: "P", plant: "UTILITY" },
+    query: { fromDate: "2026-12-11", toDate: "2026-12-11", pS: "P", plant: "UTILITY", asOfDate: "2026-12-11" },
   });
   assert.strictEqual(utilDashboardRes.statusCode, 200);
   assert.strictEqual(utilDashboardRes.body.plant, "UTILITY");
@@ -1103,9 +1103,122 @@ async function runTests() {
     pS: "P",
     plant: "GD",
     asOfDate: "2026-12-11",
+    includeDetails: true,
   });
   const blockFutureMix = futureMixRes.lines.find((l) => l.line === "BLOCK");
   assert.strictEqual(blockFutureMix.cumPendingAod, 1);
+  assert.strictEqual(futureMixRes.pendingDetails.length, 1);
+  assert.strictEqual(futureMixRes.pendingDetails[0].pendingDate, "2026-12-11");
+
+  // 16. TBM Dashboard includeDetails: check-item & station breakdown reconciles 1-to-1 with Pending counts
+  assert.strictEqual(todayOnlyRes.pendingDetails, undefined, "Default call stays lightweight without pendingDetails");
+
+  const detailItems = [
+    {
+      _id: "r1",
+      line: "Block Line",
+      rS: "133",
+      group: "A",
+      processNo: "OP1",
+      cardNo: "C-01",
+      workDetail: "Check oil level",
+      action: "Top up oil",
+      criterion: "Full mark",
+      cycle: "Daily",
+      m_spec: [{ m_lable: "Temp", m_unit: "C", m_criteria: "<60" }],
+      pS: "P",
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [9999],
+    },
+    {
+      _id: "r2",
+      line: "Block Line",
+      rS: "133",
+      group: "B",
+      processNo: "OP2",
+      cardNo: "C-02",
+      workDetail: "Inspect belt tension",
+      action: "Adjust belt",
+      criterion: "Tight",
+      cycle: "Daily",
+      m_spec: [],
+      pS: "P",
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [9999],
+    },
+  ];
+  delete require.cache[require.resolve("../controller/reportsController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = makeOverallCheckItemModel(detailItems);
+  let reportsCtrlDetails;
+  const origLoad9 = Module._load;
+  Module._load = function patchedLoad9(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad9.apply(this, arguments);
+  };
+  try {
+    reportsCtrlDetails = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad9;
+  }
+
+  const todayDetailsRes = await reportsCtrlDetails.buildTbmOverallStatus({
+    fromDate: "2026-12-11",
+    toDate: "2026-12-11",
+    pS: "P",
+    plant: "GD",
+    asOfDate: "2026-12-11",
+    includeDetails: true,
+  });
+  assert.strictEqual(todayDetailsRes.total.cumPendingAod, 1);
+  assert.strictEqual(todayDetailsRes.pendingDetails.length, 1);
+  assert.strictEqual(todayDetailsRes.pendingDetails[0].checkItemId, "r2");
+  assert.strictEqual(todayDetailsRes.pendingDetails[0].dashboardLine, "BLOCK");
+  assert.strictEqual(todayDetailsRes.pendingDetails[0].processNo, "OP2");
+  assert.strictEqual(todayDetailsRes.pendingDetails[0].daysOld, 0);
+  assert.strictEqual(todayDetailsRes.pendingStationSummary.length, 1);
+  assert.strictEqual(todayDetailsRes.pendingStationSummary[0].pendingCount, 1);
+  assert.strictEqual(todayDetailsRes.pendingStationSummary[0].latestPendingDate, "2026-12-11");
+
+  const mtdDetailsRes = await reportsCtrlDetails.buildTbmOverallStatus({
+    fromDate: "2026-12-01",
+    toDate: "2026-12-11",
+    pS: "P",
+    plant: "GD",
+    asOfDate: "2026-12-11",
+    includeDetails: true,
+  });
+  assert.strictEqual(mtdDetailsRes.total.cumPendingAod, 18);
+  assert.strictEqual(mtdDetailsRes.pendingDetails.length, 18);
+  assert.strictEqual(mtdDetailsRes.pendingStationSummary.length, 2);
+  const op1Station = mtdDetailsRes.pendingStationSummary.find((s) => s.processNo === "OP1");
+  const op2Station = mtdDetailsRes.pendingStationSummary.find((s) => s.processNo === "OP2");
+  assert.strictEqual(op1Station.pendingCount, 8);
+  const op1Detail = mtdDetailsRes.pendingDetails.find((d) => d.processNo === "OP1");
+  assert.strictEqual(op1Detail.measurement, "Temp(C)");
+  assert.strictEqual(op1Detail.standardValue, "Full mark");
+  assert.strictEqual(op1Detail.workDetail, "Check oil level");
+  assert.strictEqual(op2Station.pendingCount, 10);
+  assert.strictEqual(op2Station.maxDaysOld, 10);
+  assert.strictEqual(op1Station.pendingDates.includes("2026-12-06"), false);
+  assert.strictEqual(op1Station.pendingDates.includes("2026-12-10"), true);
+
+  // Verify controller HTTP handler parses req.query.includeDetails="true"
+  const httpDetailsRes = await makeCall(reportsCtrlDetails.getTbmOverallStatus, {
+    query: {
+      fromDate: "2026-12-01",
+      toDate: "2026-12-11",
+      pS: "P",
+      plant: "GD",
+      includeDetails: "true",
+    },
+  });
+  assert.strictEqual(httpDetailsRes.statusCode, 200);
+  assert.strictEqual(Array.isArray(httpDetailsRes.body.pendingDetails), true);
+  assert.strictEqual(Array.isArray(httpDetailsRes.body.pendingStationSummary), true);
 
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
