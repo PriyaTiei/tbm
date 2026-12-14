@@ -676,9 +676,11 @@ const ApiFeatureHead = require("../util/apiFeatureHead");
 const {
   escapeRegex,
   normalizeYMD,
+  ymdToUtcMs,
   addDaysYMD,
   eachYMDInRange,
   buildEntryForMonthQueries,
+  extractCheckItemMetrics,
   computeLivePendingData,
 } = require("../util/pendingCalculator");
 
@@ -1573,6 +1575,102 @@ const UTILITY_DEFAULT_LINES = [
   "TNGA/DC",
 ];
 
+function buildDashboardPendingPayload(rawPendingEntries, latestStatuses, todayYMD) {
+  const todayUtcMs = ymdToUtcMs(todayYMD);
+  const stationMap = new Map();
+
+  const pendingDetails = rawPendingEntries.map(({ item, dashboardLine, pendingYMD }) => {
+    const itemIdStr = String(item._id);
+    const latestStatus = latestStatuses[itemIdStr] || null;
+    const metrics = extractCheckItemMetrics(item, latestStatus);
+    const pendingUtcMs = ymdToUtcMs(pendingYMD);
+    const daysOld =
+      todayUtcMs !== null && pendingUtcMs !== null
+        ? Math.max(0, Math.round((todayUtcMs - pendingUtcMs) / 86400000))
+        : 0;
+
+    const rawLine = item.line || dashboardLine || "N/A";
+    const processNo = item.processNo || "N/A";
+    const cardNo = item.cardNo || "N/A";
+
+    const detail = {
+      pendingDate: pendingYMD,
+      dashboardLine,
+      line: rawLine,
+      rS: item.rS || "",
+      group: item.group || "",
+      processNo,
+      cardNo,
+      checkItemId: itemIdStr,
+      workDetail: item.workDetail || "N/A",
+      action: item.action || "N/A",
+      frequency: item.cycle || "N/A",
+      measurement: metrics.measurement,
+      standardValue: metrics.standardValue,
+      latestActualValue: metrics.latestActualValue,
+      lastCompletedDate:
+        metrics.lastCompletedDate && metrics.lastCompletedDate !== "N/A"
+          ? normalizeYMD(metrics.lastCompletedDate) || "N/A"
+          : "N/A",
+      daysOld,
+    };
+
+    const stationKey = `${dashboardLine}|${rawLine}|${processNo}|${cardNo}`;
+    if (!stationMap.has(stationKey)) {
+      stationMap.set(stationKey, {
+        dashboardLine,
+        line: rawLine,
+        rS: item.rS || "",
+        group: item.group || "",
+        processNo,
+        cardNo,
+        pendingCount: 0,
+        pendingDatesSet: new Set(),
+        maxDaysOld: 0,
+      });
+    }
+    const station = stationMap.get(stationKey);
+    station.pendingCount += 1;
+    station.pendingDatesSet.add(pendingYMD);
+    if (daysOld > station.maxDaysOld) {
+      station.maxDaysOld = daysOld;
+    }
+
+    return detail;
+  });
+
+  pendingDetails.sort((a, b) => {
+    if (a.dashboardLine !== b.dashboardLine) return a.dashboardLine.localeCompare(b.dashboardLine);
+    if (a.pendingDate !== b.pendingDate) return a.pendingDate < b.pendingDate ? -1 : 1;
+    if (a.processNo !== b.processNo) return String(a.processNo).localeCompare(String(b.processNo));
+    return String(a.workDetail).localeCompare(String(b.workDetail));
+  });
+
+  const pendingStationSummary = Array.from(stationMap.values())
+    .map((st) => {
+      const sortedDates = Array.from(st.pendingDatesSet).sort();
+      return {
+        dashboardLine: st.dashboardLine,
+        line: st.line,
+        rS: st.rS,
+        group: st.group,
+        processNo: st.processNo,
+        cardNo: st.cardNo,
+        pendingCount: st.pendingCount,
+        pendingDates: sortedDates,
+        latestPendingDate: sortedDates[sortedDates.length - 1] || "",
+        maxDaysOld: st.maxDaysOld,
+      };
+    })
+    .sort((a, b) => {
+      if (a.dashboardLine !== b.dashboardLine) return a.dashboardLine.localeCompare(b.dashboardLine);
+      if (b.pendingCount !== a.pendingCount) return b.pendingCount - a.pendingCount;
+      return String(a.processNo).localeCompare(String(b.processNo));
+    });
+
+  return { pendingDetails, pendingStationSummary };
+}
+
 async function buildTbmOverallStatus({
   pS = "P",
   date,
@@ -1580,6 +1678,7 @@ async function buildTbmOverallStatus({
   toDate,
   plant,
   asOfDate = null,
+  includeDetails = false,
 } = {}) {
   const dateStr = date;
   const fromDateStr = fromDate;
@@ -1642,10 +1741,13 @@ async function buildTbmOverallStatus({
   };
 
   // 1. Fetch checkitems for Maintenance/Inhouse (pS: "P") or Production/Vendor (pS: "S")
+  const checkItemSelectFields = includeDetails
+    ? "_id line rS group processNo cardNo workDetail action criterion m_spec d m w y cycle createdAt"
+    : "_id line processNo cardNo d m w y cycle";
   const checkItems = await HeadModel.find({
     pS: { $regex: new RegExp(`^${escapeRegex(String(pS).trim())}$`, "i") },
     $or: [{ isDeleted: { $exists: false } }, { isDeleted: false }]
-  }).select("_id line processNo cardNo d m w y cycle");
+  }).select(checkItemSelectFields);
 
   const checkItemMap = new Map();
   const seedLines = plantInfo.isUtility
@@ -1804,10 +1906,12 @@ async function buildTbmOverallStatus({
     todaysCompleted: {},
     otherDaysCompleted: {}
   };
+  const rawPendingEntries = [];
 
   linesToProcess.forEach(lineName => {
     const cardMap = cardsByLine[lineName] || new Map();
     const cardList = Array.from(cardMap.entries()).map(([proc, items]) => ({ proc, items }));
+    const completedForLine = rangePendingCompletedItems[lineName] || new Set();
 
     // Actual Today's Target (always today's date, independent of From->To range filter)
     const todaysPlan = cardList.reduce(
@@ -1820,10 +1924,21 @@ async function buildTbmOverallStatus({
     let cumPlanAod = 0;
     let pendingEligiblePlan = 0;
     for (const rDate of rangeDates) {
-      const dayPlan = cardList.reduce(
-        (acc, c) => acc + c.items.filter((it) => isItemScheduledForDate(it, rDate.dateObj)).length,
-        0
-      );
+      const dayPlan = cardList.reduce((acc, c) => {
+        const scheduledItems = c.items.filter((it) => isItemScheduledForDate(it, rDate.dateObj));
+        if (includeDetails && !rDate.isFuture) {
+          scheduledItems.forEach((it) => {
+            if (!completedForLine.has(`${rDate.ymd}_${String(it._id)}`)) {
+              rawPendingEntries.push({
+                item: it,
+                dashboardLine: lineName,
+                pendingYMD: rDate.ymd,
+              });
+            }
+          });
+        }
+        return acc + scheduledItems.length;
+      }, 0);
       cumPlanAod += dayPlan;
       if (!rDate.isFuture) {
         pendingEligiblePlan += dayPlan;
@@ -1857,6 +1972,39 @@ async function buildTbmOverallStatus({
   todaysTbmStatus.todaysCompleted["TOTAL"] = Object.values(todaysTbmStatus.todaysCompleted).reduce((a, b) => a + b, 0);
   todaysTbmStatus.otherDaysCompleted["TOTAL"] = Object.values(todaysTbmStatus.otherDaysCompleted).reduce((a, b) => a + b, 0);
 
+  let detailPayload = {};
+  if (includeDetails) {
+    const latestStatuses = {};
+    if (rawPendingEntries.length > 0 && typeof DailyStatus.aggregate === "function") {
+      const pendingCheckItemIds = [
+        ...new Map(rawPendingEntries.map((e) => [String(e.item._id), e.item._id])).values(),
+      ];
+      if (pendingCheckItemIds.length > 0) {
+        const dailyStatusDocs = await DailyStatus.aggregate([
+          {
+            $match: {
+              checkItem: { $in: pendingCheckItemIds },
+              result: { $in: ["OK", "NG", "ok", "ng"] },
+            },
+          },
+          { $sort: { checkItem: 1, checkedAt: -1, updatedAt: -1 } },
+          {
+            $group: {
+              _id: "$checkItem",
+              latestStatus: { $first: "$$ROOT" },
+            },
+          },
+        ]);
+
+        dailyStatusDocs.forEach((doc) => {
+          latestStatuses[String(doc._id)] = doc.latestStatus;
+        });
+      }
+    }
+
+    detailPayload = buildDashboardPendingPayload(rawPendingEntries, latestStatuses, todayYMD);
+  }
+
   return {
     success: true,
     plant: plantInfo.plant,
@@ -1872,13 +2020,20 @@ async function buildTbmOverallStatus({
         : (plantInfo.isUtilityOrFacility ? "Vendor" : "Production (Smile Card)"),
     lines: linesData,
     total: totals,
-    todaysTbmStatus: todaysTbmStatus
+    todaysTbmStatus: todaysTbmStatus,
+    ...detailPayload,
   };
 }
 
 exports.buildTbmOverallStatus = buildTbmOverallStatus;
 
 exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
-  const result = await buildTbmOverallStatus(req.query);
+  const rawInclude = req.query.includeDetails;
+  const includeDetails =
+    rawInclude === true || rawInclude === "true" || rawInclude === "1";
+  const result = await buildTbmOverallStatus({
+    ...req.query,
+    includeDetails,
+  });
   return res.status(200).json(result);
 });
