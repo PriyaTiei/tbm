@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 // import styles from "./styles/smilecard.module.css";
 import axios from "axios";
 import "./table.css";
@@ -10,8 +10,26 @@ import DatePicker from "react-date-picker";
 import { Button, Col, Form, Row } from "react-bootstrap";
 import { UTILITY_MASTER_MAP, FACILITY_MASTER_MAP, getActivePlantInfo } from "../config/plantEquipmentMaster";
 
+function parseImageList(val) {
+  if (Array.isArray(val)) {
+    return val
+      .map((v) => String(v || "").trim())
+      .filter((v) => v && v !== "undefined" && v !== "null");
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed || trimmed === "undefined" || trimmed === "null") return [];
+    return trimmed
+      .split(",")
+      .map((v) => v.trim())
+      .filter((v) => v && v !== "undefined" && v !== "null");
+  }
+  return [];
+}
+
 function SmileCardDetails({ list, image, setImage }) {
   const [selectedFile, setSelectedFile] = useState("");
+  const fileInputRef = useRef(null);
 
   const auth = useSelector((state) => state.auth);
   const { machineData } = useSelector((state) => state.machines);
@@ -137,7 +155,13 @@ function SmileCardDetails({ list, image, setImage }) {
   const [holidayOperationNew, setHolidayOperationNew] = useState(
     holidayOperation == null ? "" : holidayOperation
   );
-  const [imagesNew, setImagesNew] = useState(images == null ? "" : images);
+  const [imagesNew, setImagesNew] = useState(() => parseImageList(images).join(","));
+
+  useEffect(() => {
+    setImagesNew(parseImageList(images).join(","));
+    setSelectedFile("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }, [_id, images]);
   const [lineNew, setLineNew] = useState(line == null ? "" : line);
   const [mNew, setMNew] = useState(Array.isArray(m) && m.length ? m : [9999]);
   const [methodWssNoNew, setMethodWssNoNew] = useState(
@@ -279,7 +303,7 @@ function SmileCardDetails({ list, image, setImage }) {
         const uploadedFilename = result?.data?.file?.filename;
         if (uploadedFilename) {
           if (typeof setImage === "function") setImage(uploadedFilename);
-          setImagesNew([uploadedFilename]);
+          setImagesNew(uploadedFilename);
         }
         if (result?.data?.success) {
           toast.success(
@@ -292,6 +316,39 @@ function SmileCardDetails({ list, image, setImage }) {
           err?.response?.data?.message ||
           "Failed to upload Image, choose correct Image file with file extension .png/.jpg";
         toast.error(errMsg);
+      });
+  };
+
+  const activeUploadedImage = parseImageList(imagesNew)[0] || "";
+
+  const removeImage = (e) => {
+    e.preventDefault();
+    if (!activeUploadedImage && !selectedFile) {
+      toast.info("No photo uploaded or selected to remove");
+      return;
+    }
+
+    if (!activeUploadedImage) {
+      setSelectedFile("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      toast.info("Selected image cleared");
+      return;
+    }
+
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/removeImage`,
+        { _id, filename: activeUploadedImage }
+      )
+      .then((result) => {
+        setImagesNew("");
+        setSelectedFile("");
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        if (typeof setImage === "function") setImage(null);
+        toast.success(result?.data?.message || "Image removed successfully");
+      })
+      .catch((err) => {
+        toast.error(err?.response?.data?.message || "Failed to remove image");
       });
   };
 
@@ -365,7 +422,7 @@ function SmileCardDetails({ list, image, setImage }) {
     <div className="mx-3  ">
       <hr />
 
-      <div className="d-flex">
+      <div className="d-flex flex-wrap align-items-center gap-2">
         <button type="button" className="btn btn-outline-primary " onClick={uploadImage}>
           Save Image
         </button>
@@ -373,6 +430,7 @@ function SmileCardDetails({ list, image, setImage }) {
         <div className="secondCol">
           <div className="form-group">
             <input
+              ref={fileInputRef}
               type="file"
               id="uploadImage"
               accept=".png,.jpg,.jpeg,image/png,image/jpeg"
@@ -381,6 +439,26 @@ function SmileCardDetails({ list, image, setImage }) {
             />
           </div>
         </div>
+        {(activeUploadedImage || selectedFile) && (
+          <button
+            type="button"
+            className="btn btn-outline-danger"
+            onClick={removeImage}
+            title={
+              activeUploadedImage
+                ? `Remove uploaded photo (${activeUploadedImage})`
+                : "Clear selected file"
+            }
+          >
+            <i className="bi bi-trash me-1"></i>
+            {activeUploadedImage ? "Remove Photo" : "Clear File"}
+          </button>
+        )}
+        {activeUploadedImage && (
+          <span className="badge bg-light text-success border px-2 py-1">
+            <i className="bi bi-check-circle-fill me-1"></i> Uploaded: {activeUploadedImage}
+          </span>
+        )}
       </div>
 
       <hr />

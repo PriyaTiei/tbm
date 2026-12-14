@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 // import styles from "./styles/smilecard.module.css";
 import axios from "axios";
 import "./table.css";
@@ -31,6 +31,7 @@ function SmileCardAdd() {
 
 
   const [selectedFile, setSelectedFile] = useState("");
+  const fileInputRef = useRef(null);
 
   const selectedFileHandler = (e) => {
     setSelectedFile(e.target.files[0]);
@@ -224,6 +225,36 @@ function SmileCardAdd() {
           err?.response?.data?.message ||
           "Failed to upload Image, choose correct Image file with file extension .png/.jpg";
         toast.error(errMsg);
+      });
+  };
+
+  const removeImage = (e) => {
+    e.preventDefault();
+    if (!imagesNew && !selectedFile) {
+      toast.info("No photo uploaded or selected to remove");
+      return;
+    }
+
+    if (!imagesNew) {
+      setSelectedFile("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      toast.info("Selected image cleared");
+      return;
+    }
+
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/removeImage`,
+        { filename: imagesNew }
+      )
+      .then((result) => {
+        setImagesNew("");
+        setSelectedFile("");
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        toast.success(result?.data?.message || "Image removed successfully");
+      })
+      .catch((err) => {
+        toast.error(err?.response?.data?.message || "Failed to remove image");
       });
   };
 
@@ -746,6 +777,7 @@ function SmileCardAdd() {
                 <label className="tbm-label mb-2">Item Reference Image</label>
                 <div className="tbm-upload-controls">
                   <input
+                    ref={fileInputRef}
                     type="file"
                     id="uploadImage"
                     accept=".png,.jpg,.jpeg,image/png,image/jpeg"
@@ -761,6 +793,16 @@ function SmileCardAdd() {
                   >
                     <i className="bi bi-cloud-arrow-up me-1"></i> Upload Image
                   </button>
+                  {(imagesNew || selectedFile) && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-danger fw-semibold"
+                      onClick={removeImage}
+                    >
+                      <i className="bi bi-trash me-1"></i>
+                      {imagesNew ? "Remove Photo" : "Clear File"}
+                    </button>
+                  )}
                 </div>
                 {imagesNew ? (
                   <div className="tbm-uploaded-badge">
