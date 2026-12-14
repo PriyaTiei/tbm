@@ -53,20 +53,23 @@ function ModalForm({ showModal, setShowModal, workDetail, itemId, mspecs }) {
     axios
       .post(
         `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/abnormality/uploadImage`,
-        formData,
-        {
-          headers: { "Content-Type": "Multipart/form-data" },
-        }
+        formData
       )
       .then((result) => {
-        setImage(result.data.file.filename);
-        if (result.data.success) {
-          toast.success(`Image uploaded: ${result.data.file.filename}`);
+        const uploadedFilename =
+          result?.data?.file?.filename || result?.data?.updated?.beforeImage;
+        if (uploadedFilename) {
+          setImage(uploadedFilename);
+        }
+        if (result?.data?.success) {
+          toast.success(`Image uploaded: ${uploadedFilename}`);
         }
       })
       .catch((err) => {
         console.error("error uploading image", err);
-        toast.error("Failed to upload image. Please choose .png or .jpg file.");
+        toast.error(
+          err?.response?.data?.message || "Failed to upload image. Please choose .png or .jpg file."
+        );
       });
   };
 

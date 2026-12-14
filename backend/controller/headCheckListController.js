@@ -1217,6 +1217,53 @@ exports.getHeadMachineById = catchAsyncError(async (req, res, next) => {
   });
 });
 
+function parseScheduleIntArray(value, fallback = [9999]) {
+  if (Array.isArray(value)) {
+    const parsed = value.map((item) => parseInt(item, 10)).filter((n) => !Number.isNaN(n));
+    return parsed.length > 0 ? parsed : fallback;
+  }
+  if (value === undefined || value === null || String(value).trim() === "") {
+    return fallback;
+  }
+  const parsed = String(value)
+    .split(",")
+    .map((item) => parseInt(item.trim(), 10))
+    .filter((n) => !Number.isNaN(n));
+  return parsed.length > 0 ? parsed : fallback;
+}
+
+function parseImagesArray(images) {
+  if (Array.isArray(images)) {
+    return images
+      .map((img) => String(img || "").trim())
+      .filter((img) => img && img !== "undefined" && img !== "null");
+  }
+  if (images === undefined || images === null) {
+    return [];
+  }
+  const str = String(images).trim();
+  if (!str || str === "undefined" || str === "null") {
+    return [];
+  }
+  return str
+    .split(",")
+    .map((img) => img.trim())
+    .filter((img) => img && img !== "undefined" && img !== "null");
+}
+
+function parseMSpec(mSpec) {
+  if (Array.isArray(mSpec)) return mSpec;
+  if (!mSpec || String(mSpec).trim() === "" || String(mSpec).trim() === "undefined") {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(mSpec);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
 exports.saveData = catchAsyncError(async (req, res, next) => {
   const {
     action,
@@ -1255,21 +1302,12 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     m_spec,
     tlVerify,
     glVerify,
-
   } = req.body;
 
-  console.log("group is: ", group)
-  //conver to int
-  function converToInt(y) {
-    const splitY = y.split(",");
-    const intY = splitY.map((item) => parseInt(item));
-    return intY;
-  }
-
-  const intD = converToInt(d);
-  const intW = converToInt(w);
-  const intM = converToInt(m);
-  const intY = converToInt(y);
+  const intD = parseScheduleIntArray(d);
+  const intW = parseScheduleIntArray(w);
+  const intM = parseScheduleIntArray(m);
+  const intY = parseScheduleIntArray(y);
 
   // save in mongo db
   const doc = await HeadModel.findById(_id);
@@ -1278,65 +1316,61 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     return next(new ErrorHandler("could not find Item", 404));
   }
 
-  const jsonMSpec = JSON.parse(m_spec);
+  const jsonMSpec = parseMSpec(m_spec);
+  const updatePayload = {
+    action,
+    cardNo,
+    criterion,
+    cycle,
+    d: intD,
+    line,
+    model,
+    processNo,
+    tool,
+    workDetail,
+    workOnePoint,
+    categoryCtrl,
+    commonItem,
+    entryDate,
+    holidayOperation,
+    m: intM,
+    methodWssNo,
+    pS,
+    prepManHr,
+    qualityOnePoint,
+    rS,
+    reason,
+    remark,
+    safetyOnePoint,
+    w: intW,
+    wHr,
+    workManpower,
+    workTime,
+    y: intY,
+    group,
+    m_spec: jsonMSpec,
+    tlVerify,
+    glVerify,
+    updatedAt: new Date(),
+  };
 
-  HeadModel.findByIdAndUpdate(
-    _id,
-    {
-      action,
-      cardNo,
-      criterion,
-      cycle,
-      d: intD,
-      images,
-      line,
-      model,
-      processNo,
-      tool,
-      workDetail,
-      workOnePoint,
-      categoryCtrl,
-      commonItem,
-      // createdAt,
-      entryDate,
-      holidayOperation,
-      m: intM,
-      methodWssNo,
-      pS,
-      prepManHr,
-      qualityOnePoint,
-      rS,
-      reason,
-      remark,
-      safetyOnePoint,
-      w: intW,
-      wHr,
-      workManpower,
-      workTime,
-      y: intY,
-      group,
-      m_spec: jsonMSpec,
-      tlVerify,
-      glVerify,
-      updatedAt: new Date()
+  if (images !== undefined) {
+    updatePayload.images = parseImagesArray(images);
+  }
 
-      // images: [req.file.filename],
-    },
-    (err, doc) => {
-      if (err) {
-        console.log("Could not save data", err);
-        return res.status(400).json({
-          success: false,
-          message: `Failed to upload Data, ${err.message} `,
-        });
-      } else {
-        return res.status(200).json({
-          success: true,
-          message: "Data uploaded successfully !",
-        });
-      }
-    }
-  );
+  try {
+    await HeadModel.findByIdAndUpdate(_id, updatePayload, { new: true });
+    return res.status(200).json({
+      success: true,
+      message: "Data uploaded successfully !",
+    });
+  } catch (err) {
+    console.log("Could not save data", err);
+    return res.status(400).json({
+      success: false,
+      message: `Failed to upload Data, ${err.message} `,
+    });
+  }
 });
 
 
@@ -1438,31 +1472,48 @@ exports.getDeletedCheckItems = catchAsyncError(async (req, res, next) => {
 });
 
 exports.uploadImage = catchAsyncError(async (req, res, next) => {
-  const { _id } = req.body;
-  console.log("Id is :", _id);
-  // save in mongo db
+  if (!req.file) {
+    return res.status(400).json({
+      success: false,
+      message: "Failed to upload Image, choose correct Image file with file extension .png/.jpg",
+    });
+  }
 
-  HeadModel.findByIdAndUpdate(
-    _id,
-    {
-      images: [req.file.filename],
-    },
-    (err, doc) => {
-      if (err) {
-        console.log("err ", err);
-        return res.status(400).json({
-          success: false,
-          message: "image upload Failed",
-        });
-      } else {
-        return res.status(200).json({
-          success: true,
-          message: "image uploaded successfully",
-          file: req.file,
-        });
-      }
+  const rawId = req.body ? req.body._id : undefined;
+  const _id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+
+  if (!_id || _id === "undefined" || _id === "null") {
+    return res.status(200).json({
+      success: true,
+      message: "image uploaded successfully",
+      file: req.file,
+    });
+  }
+
+  try {
+    const doc = await HeadModel.findByIdAndUpdate(
+      _id,
+      { images: [req.file.filename] },
+      { new: true }
+    );
+    if (!doc) {
+      return res.status(404).json({
+        success: false,
+        message: "Check item not found for uploaded image",
+      });
     }
-  );
+    return res.status(200).json({
+      success: true,
+      message: "image uploaded successfully",
+      file: req.file,
+    });
+  } catch (err) {
+    console.log("err ", err);
+    return res.status(400).json({
+      success: false,
+      message: "image upload Failed",
+    });
+  }
 });
 
 exports.insertData = catchAsyncError(async (req, res, next) => {
@@ -1506,30 +1557,23 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
     tlVerify
   } = req.body;
 
-  //conver to int
-  function converToInt(y) {
-    const splitY = y.split(",");
-    const intY = splitY.map((item) => parseInt(item));
-    return intY;
-  }
-
-  const intD = converToInt(d);
-  const intW = converToInt(w);
-  const intM = converToInt(m);
-  const intY = converToInt(y);
+  const intD = parseScheduleIntArray(d);
+  const intW = parseScheduleIntArray(w);
+  const intM = parseScheduleIntArray(m);
+  const intY = parseScheduleIntArray(y);
+  const cleanImages = parseImagesArray(images);
 
   // save in mongo db
+  const jsonMSpec = parseMSpec(m_spec);
 
-  const jsonMSpec = JSON.parse(m_spec);
-
-  HeadModel.create(
-    {
+  try {
+    await HeadModel.create({
       action,
       cardNo,
       criterion,
       cycle,
       d: intD,
-      images,
+      images: cleanImages,
       line,
       model,
       processNo,
@@ -1538,7 +1582,6 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       workOnePoint,
       categoryCtrl,
       commonItem,
-      // createdAt,
       entryDate,
       holidayOperation,
       m: intM,
@@ -1558,24 +1601,19 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       group,
       m_spec: jsonMSpec,
       glVerify,
-      tlVerify
-      // images: [req.file.filename],
-    },
-    (err, doc) => {
-      if (err) {
-        console.log("Could not save data", err);
-        return res.status(400).json({
-          success: false,
-          message: `Failed to insert Data, ${err.message} `,
-        });
-      } else {
-        return res.status(200).json({
-          success: true,
-          message: "Data inserted successfully !",
-        });
-      }
-    }
-  );
+      tlVerify,
+    });
+    return res.status(200).json({
+      success: true,
+      message: "Data inserted successfully !",
+    });
+  } catch (err) {
+    console.log("Could not save data", err);
+    return res.status(400).json({
+      success: false,
+      message: `Failed to insert Data, ${err.message} `,
+    });
+  }
 });
 
 // exports.deleteCheckItem = catchAsyncError(async (req, res, next) => {

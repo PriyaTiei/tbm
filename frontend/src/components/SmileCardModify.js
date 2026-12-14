@@ -54,7 +54,7 @@ function SmileCardDetails({ list, image, setImage }) {
   };
 
   const selectedFileHandler = (e) => {
-    setSelectedFile(e.target.files[0]);
+    setSelectedFile(e.target.files?.[0] || "");
   };
 
   let {
@@ -252,31 +252,46 @@ function SmileCardDetails({ list, image, setImage }) {
 
   const uploadImage = (e) => {
     e.preventDefault();
+    if (!selectedFile) {
+      toast.warning("Please select an image file (.png or .jpg) first");
+      return;
+    }
+    const fileName = String(selectedFile.name || "");
+    if (!/\.(png|jpe?g)$/i.test(fileName)) {
+      toast.error(
+        "Failed to upload Image, choose correct Image file with file extension .png/.jpg"
+      );
+      return;
+    }
+
     const formData = new FormData();
-    formData.append("_id", _id);
+    if (_id) {
+      formData.append("_id", _id);
+    }
     formData.append("image", selectedFile);
 
     axios
       .post(
         `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/uploadImage`,
-        formData,
-        {
-          headers: { "Content-Type": "Multipart/form-data" },
-        }
+        formData
       )
       .then((result) => {
-        setImage(result.data.file.filename);
-        if (result.data.success) {
+        const uploadedFilename = result?.data?.file?.filename;
+        if (uploadedFilename) {
+          if (typeof setImage === "function") setImage(uploadedFilename);
+          setImagesNew([uploadedFilename]);
+        }
+        if (result?.data?.success) {
           toast.success(
-            `Image uploaded successfully, Name of file ${result.data.file.filename}`
+            `Image uploaded successfully, Name of file ${uploadedFilename}`
           );
         }
       })
       .catch((err) => {
-
-        toast.error(
-          `Failed to upload Image, choose correct Image file with file extension .png/.jpg`
-        );
+        const errMsg =
+          err?.response?.data?.message ||
+          "Failed to upload Image, choose correct Image file with file extension .png/.jpg";
+        toast.error(errMsg);
       });
   };
 
@@ -286,9 +301,9 @@ function SmileCardDetails({ list, image, setImage }) {
       e.preventDefault();
       const formData = new FormData();
 
-      let labelUnitss = labelUnits.filter(item => {
-        return !(item.m_label === undefined && item.m_unit === "" && item.m_criteria === "");
-      });
+      let labelUnitss = labelUnits.filter((item) =>
+        Boolean(item && (item.m_lable || item.m_label || item.m_unit || item.m_criteria))
+      );
       // formData.append("image", selectedFile);
 
       formData.append("images", imagesNew);
@@ -332,17 +347,13 @@ function SmileCardDetails({ list, image, setImage }) {
       axios
         .post(
           `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/saveData`,
-          formData,
-          {
-            headers: { "Content-Type": "Multipart/form-data" },
-          }
+          formData
         )
         .then((result) => {
           toast.success(`Data uploaded successfully`);
         })
         .catch((err) => {
-
-          toast.error(`failed to upload data, ${err.message}`);
+          toast.error(err?.response?.data?.message || `failed to upload data, ${err.message}`);
         });
     } else {
       toast.error("Add all required fields")
@@ -355,7 +366,7 @@ function SmileCardDetails({ list, image, setImage }) {
       <hr />
 
       <div className="d-flex">
-        <button className="btn btn-outline-primary " onClick={uploadImage}>
+        <button type="button" className="btn btn-outline-primary " onClick={uploadImage}>
           Save Image
         </button>
         <div className="imgTagCol mx-1">Image :</div>
@@ -364,6 +375,7 @@ function SmileCardDetails({ list, image, setImage }) {
             <input
               type="file"
               id="uploadImage"
+              accept=".png,.jpg,.jpeg,image/png,image/jpeg"
               className="form-control"
               onChange={selectedFileHandler}
             />

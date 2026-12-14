@@ -73,6 +73,7 @@
 
 
 const express = require("express");
+const fs = require("fs");
 const path = require("path");
 const multer = require("multer");
 const {
@@ -87,9 +88,13 @@ const {
 const abnormalityRouter = express.Router();
 
 // ✅ Ensure this folder exists: /public/abnormalityImage
+const ABNORMALITY_UPLOAD_DIR = path.resolve(path.join(__dirname, "../public/abnormalityImage"));
+fs.mkdirSync(ABNORMALITY_UPLOAD_DIR, { recursive: true });
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, path.join(__dirname, "../public/abnormalityImage"));
+    fs.mkdirSync(ABNORMALITY_UPLOAD_DIR, { recursive: true });
+    cb(null, ABNORMALITY_UPLOAD_DIR);
   },
   filename: (req, file, cb) => {
     console.log("Uploading file:", file);
