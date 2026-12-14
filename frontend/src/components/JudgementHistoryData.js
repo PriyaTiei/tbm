@@ -3,6 +3,8 @@ import { useLocation } from "react-router-dom";
 import axios from "axios";
 import { useSelector } from "react-redux";
 import * as XLSX from "xlsx";
+import { saveAs } from "file-saver";
+import { toast } from "react-toastify";
 import { getActivePlantInfo } from "../config/plantEquipmentMaster";
 import "./trend.css";
 
@@ -56,7 +58,9 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
       : "";
 
   const [rawList, setRawList] = useState([]);
+  const [totalDbCount, setTotalDbCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [error, setError] = useState(null);
 
   // Filters & Search
@@ -64,15 +68,41 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const [resultFilter, setResultFilter] = useState("ALL"); // ALL, OK, NG
   const [verificationFilter, setVerificationFilter] = useState("ALL"); // ALL, VERIFIED, UNVERIFIED
   const [dateScope, setDateScope] = useState("ALL"); // ALL | SELECTED (global mode only)
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
-  const historyQueryStr = useMemo(() => {
+  const handleFromDateChange = (val) => {
+    setFromDate(val || "");
+    if (val) {
+      setDateScope("ALL");
+      if (toDate && val > toDate) {
+        setToDate(val);
+      }
+    }
+  };
+
+  const handleToDateChange = (val) => {
+    setToDate(val || "");
+    if (val) {
+      setDateScope("ALL");
+      if (fromDate && val < fromDate) {
+        setFromDate(val);
+      }
+    }
+  };
+
+  const clearDateRange = () => {
+    setFromDate("");
+    setToDate("");
+  };
+
+  const baseFilterParams = useMemo(() => {
     const params = new URLSearchParams();
     params.set("byData", byData);
-    params.set("limit", "500");
 
     if (byData === "yes") {
       if (filters.pS) params.set("pS", filters.pS);
@@ -81,11 +111,16 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
       if (filters.group) params.set("group", filters.group);
       if (filters.processNo) params.set("processNo", filters.processNo);
       if (filters.cardNo) params.set("cardNo", filters.cardNo);
-      if (dateScope === "SELECTED" && selectedDateStr) {
+      if (fromDate || toDate) {
+        if (fromDate) params.set("fromDate", fromDate);
+        if (toDate) params.set("toDate", toDate);
+      } else if (dateScope === "SELECTED" && selectedDateStr) {
         params.set("date", selectedDateStr);
       }
     } else if (checkItem && checkItem !== "undefined" && checkItem !== "null") {
       params.set("checkItem", checkItem);
+      if (fromDate) params.set("fromDate", fromDate);
+      if (toDate) params.set("toDate", toDate);
     }
     return params.toString();
   }, [
@@ -97,14 +132,23 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
     filters.group,
     filters.processNo,
     filters.cardNo,
+    fromDate,
+    toDate,
     dateScope,
     selectedDateStr,
   ]);
+
+  const historyQueryStr = useMemo(() => {
+    const params = new URLSearchParams(baseFilterParams);
+    params.set("limit", "500");
+    return params.toString();
+  }, [baseFilterParams]);
 
   // Fetch data - safe, never queries DB with empty checkItem when byData !== "yes"
   useEffect(() => {
     if (byData !== "yes" && (!checkItem || checkItem === "undefined" || checkItem === "null")) {
       setRawList([]);
+      setTotalDbCount(0);
       setLoading(false);
       setError(null);
       return undefined;
@@ -121,9 +165,14 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
       .then((result) => {
         if (!isMounted) return;
         if (result.data.success) {
-          setRawList(result.data.dailyStatusAll || []);
+          const rows = result.data.dailyStatusAll || [];
+          setRawList(rows);
+          setTotalDbCount(
+            result.data.total !== undefined ? Number(result.data.total) : rows.length
+          );
         } else {
           setRawList([]);
+          setTotalDbCount(0);
         }
       })
       .catch((err) => {
@@ -314,7 +363,57 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const endIndex = Math.min(startIndex + pageSize, totalItems);
   const currentItems = filteredList.slice(startIndex, endIndex);
 
-  // Download Excel
+  // Stream all matching completed tasks from backend as CSV (supports large datasets)
+  const exportAllToCsv = async () => {
+    if (exportingCsv) return;
+    if (byData !== "yes" && (!checkItem || checkItem === "undefined" || checkItem === "null")) {
+      toast.warning("No check item selected to export.");
+      return;
+    }
+
+    setExportingCsv(true);
+    try {
+      const params = new URLSearchParams(baseFilterParams);
+      if (resultFilter !== "ALL") params.set("result", resultFilter);
+      if (verificationFilter !== "ALL") params.set("verification", verificationFilter);
+      if (searchTerm.trim() !== "") params.set("search", searchTerm.trim());
+
+      const url = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/dailyStatus/exportCompleted?${params.toString()}`;
+      const res = await axios.get(url, {
+        responseType: "blob",
+        timeout: 120000,
+      });
+
+      const blob = res.data;
+      if (blob && blob.size < 512) {
+        const preview = await blob.text();
+        if (preview.trim().split(/\r?\n/).length <= 1) {
+          toast.info("No completed tasks match the selected date range and filters.");
+          return;
+        }
+      }
+
+      const disposition = res.headers?.["content-disposition"] || "";
+      const fnameMatch = disposition.match(/filename="?([^"]+)"?/i);
+      const fallbackTag =
+        fromDate || toDate
+          ? `${fromDate || "start"}_to_${toDate || "latest"}`
+          : dateScope === "SELECTED" && selectedDateStr
+          ? selectedDateStr
+          : `ALL_${new Date().toISOString().slice(0, 10)}`;
+      const filename = fnameMatch ? fnameMatch[1] : `Completed_Tasks_${fallbackTag}.csv`;
+
+      saveAs(blob, filename);
+      toast.success("CSV download started.");
+    } catch (err) {
+      console.error("Failed to download completed tasks CSV:", err);
+      toast.error(err?.response?.data?.message || "Failed to download CSV. Please try again.");
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  // Download Excel (currently loaded table view)
   const exportToExcel = () => {
     if (filteredList.length === 0) {
       alert("No records to export");
@@ -368,23 +467,83 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
             <h6 className="mb-0 fw-bold text-dark d-flex align-items-center gap-2">
               Judgement History Logs
               <span className="badge bg-light text-primary border rounded-pill fw-normal">
-                {rawList.length} total
+                {totalDbCount > rawList.length
+                  ? `${rawList.length} shown of ${totalDbCount} total`
+                  : `${rawList.length} total`}
               </span>
             </h6>
             <small className="text-muted">Inspection results, remarks, and verification status</small>
           </div>
         </div>
 
-        <div className="d-flex align-items-center gap-2">
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          {/* Date Range Filter placed right before download controls */}
+          <div className="d-flex align-items-center gap-1 bg-light border rounded-pill px-2.5 py-1">
+            <span className="text-muted fw-semibold" style={{ fontSize: "11px" }}>
+              <i className="bi bi-calendar-range me-1 text-primary"></i>From:
+            </span>
+            <input
+              type="date"
+              className="border-0 bg-transparent text-dark"
+              style={{ fontSize: "11px", outline: "none" }}
+              value={fromDate}
+              max={toDate || undefined}
+              onChange={(e) => handleFromDateChange(e.target.value)}
+              aria-label="Export From Date"
+            />
+            <span className="text-muted fw-semibold ms-1" style={{ fontSize: "11px" }}>
+              To:
+            </span>
+            <input
+              type="date"
+              className="border-0 bg-transparent text-dark"
+              style={{ fontSize: "11px", outline: "none" }}
+              value={toDate}
+              min={fromDate || undefined}
+              onChange={(e) => handleToDateChange(e.target.value)}
+              aria-label="Export To Date"
+            />
+            {(fromDate || toDate) && (
+              <button
+                type="button"
+                className="btn btn-link btn-sm p-0 ms-1 text-secondary text-decoration-none"
+                style={{ fontSize: "11px" }}
+                onClick={clearDateRange}
+                title="Clear From / To date range"
+              >
+                <i className="bi bi-x-circle-fill"></i>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-sm btn-success rounded-pill px-3 py-1.5 fw-semibold d-inline-flex align-items-center gap-1.5 shadow-sm"
+            onClick={exportAllToCsv}
+            disabled={exportingCsv}
+            title="Download all matching completed tasks as CSV (no 500-row cap)"
+          >
+            <i className={`bi ${exportingCsv ? "bi-hourglass-split" : "bi-filetype-csv"}`}></i>
+            <span>
+              {exportingCsv
+                ? "Downloading CSV..."
+                : resultFilter !== "ALL" || verificationFilter !== "ALL" || searchTerm.trim() !== ""
+                ? "Download Filtered CSV"
+                : totalDbCount > 0
+                ? `Download All CSV (${totalDbCount})`
+                : "Download All CSV"}
+            </span>
+          </button>
+
           <button
             type="button"
             className="btn btn-sm btn-outline-success rounded-pill px-3 py-1.5 fw-semibold d-inline-flex align-items-center gap-1.5 shadow-sm"
             onClick={exportToExcel}
             disabled={filteredList.length === 0}
-            title="Export filtered records to Excel"
+            title="Export loaded table rows to Excel (.xlsx)"
           >
             <i className="bi bi-file-earmark-excel-fill"></i>
-            <span>Export</span>
+            <span>Export Excel</span>
           </button>
         </div>
       </div>
@@ -463,12 +622,15 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
             <button
               type="button"
               className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all ${
-                dateScope === "ALL"
+                dateScope === "ALL" && !fromDate && !toDate
                   ? "btn-primary text-white shadow-sm"
                   : "btn-light text-secondary border-0"
               }`}
               style={{ fontSize: "11px" }}
-              onClick={() => setDateScope("ALL")}
+              onClick={() => {
+                setDateScope("ALL");
+                clearDateRange();
+              }}
             >
               All Dates
             </button>
@@ -476,12 +638,15 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
               <button
                 type="button"
                 className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all ${
-                  dateScope === "SELECTED"
+                  dateScope === "SELECTED" && !fromDate && !toDate
                     ? "btn-primary text-white shadow-sm"
                     : "btn-light text-secondary border-0"
                 }`}
                 style={{ fontSize: "11px" }}
-                onClick={() => setDateScope("SELECTED")}
+                onClick={() => {
+                  clearDateRange();
+                  setDateScope("SELECTED");
+                }}
                 title={`Filter logs strictly to ${selectedDateStr}`}
               >
                 Date: {selectedDateStr}
@@ -627,7 +792,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                     </div>
                     <h6 className="fw-bold text-dark mb-1">No Judgement Records</h6>
                     <p className="text-muted small mb-0">
-                      {searchTerm || resultFilter !== "ALL" || dateScope === "SELECTED"
+                      {searchTerm || resultFilter !== "ALL" || dateScope === "SELECTED" || fromDate || toDate
                         ? "No records match the current search or filter criteria."
                         : byData === "yes"
                         ? "No judgement records found for the selected filters."

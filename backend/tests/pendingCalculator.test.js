@@ -1362,6 +1362,195 @@ async function runTests() {
   });
   assert.strictEqual(removeMissingRes.statusCode, 404);
 
+  // 18. Judgement History date-range filter & unlimited streaming CSV export
+  const { EventEmitter } = require("events");
+  const csvCheckItems = [
+    {
+      _id: "c_csv_1",
+      line: "General Facility",
+      processNo: "All Area",
+      cardNo: "CARD-1",
+      workDetail: 'Inspect "valve", line 1\nfloor',
+      pS: "P",
+      rS: "R",
+      isDeleted: false,
+    },
+  ];
+  const csvStatuses = [];
+  for (let idx = 0; idx < 650; idx += 1) {
+    const day = (idx % 12) + 1; // Dec 1..12, 2026
+    const isNg = idx % 10 === 0;
+    csvStatuses.push({
+      _id: `csv_${idx}`,
+      checkItem: "c_csv_1",
+      entryFor: `2026-12-${day}`,
+      checkedAt: new Date(`2026-12-${String(day).padStart(2, "0")}T04:30:00Z`), // 10:00 IST
+      result: isNg ? "NG" : "OK",
+      value: isNg ? "Leak" : "OK",
+      remarks: idx === 0 ? 'Loose "cap", check' : "Good",
+      checkedBy: "UserA",
+      tl: isNg,
+      tlComment: isNg ? "Fix soon" : "",
+      gl: false,
+      glComment: "",
+    });
+  }
+  csvStatuses.push({
+    _id: "csv_oct",
+    checkItem: "c_csv_1",
+    entryFor: "2026-10-05",
+    checkedAt: new Date("2026-10-05T05:00:00Z"),
+    result: "NG",
+    value: "Old",
+    remarks: "Oct issue",
+    checkedBy: "UserB",
+    tl: true,
+    gl: true,
+  });
+
+  delete require.cache[require.resolve("../controller/dailyStatusController")];
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = {
+    find() {
+      return {
+        select() {
+          return { lean: async () => csvCheckItems };
+        },
+      };
+    },
+  };
+  require.cache[require.resolve("../mongoSchema/dailyStatusModel")].exports = {
+    _matchDocs(filter) {
+      return csvStatuses.filter((doc) => {
+        if (filter.result?.$in && !filter.result.$in.includes(doc.result)) return false;
+        if (filter.entryFor?.$in && !filter.entryFor.$in.includes(doc.entryFor)) return false;
+        if (filter.$or) {
+          const orPass = filter.$or.some((cond) => {
+            if (cond.tl === true) return doc.tl === true;
+            if (cond.gl === true) return doc.gl === true;
+            if (cond.entryFor?.$regex) return cond.entryFor.$regex.test(doc.entryFor);
+            return false;
+          });
+          if (!orPass) return false;
+        }
+        return true;
+      });
+    },
+    find(filter) {
+      const matched = this._matchDocs(filter);
+      return {
+        select() {
+          return {
+            sort() {
+              return {
+                lean() {
+                  return {
+                    cursor() {
+                      return {
+                        async *[Symbol.asyncIterator]() {
+                          for (const doc of matched) yield doc;
+                        },
+                        async close() {},
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+        sort() {
+          return {
+            skip(s) {
+              return {
+                limit(l) {
+                  return { lean: async () => matched.slice(s, s + l) };
+                },
+              };
+            },
+            lean: async () => matched,
+          };
+        },
+      };
+    },
+    async countDocuments(filter) {
+      return this._matchDocs(filter).length;
+    },
+  };
+
+  let dailyCtrlCsv;
+  const origLoad11 = Module._load;
+  Module._load = function patchedLoad11(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad11.apply(this, arguments);
+  };
+  try {
+    dailyCtrlCsv = require("../controller/dailyStatusController");
+  } finally {
+    Module._load = origLoad11;
+  }
+
+  const runStreamCall = (fn, query) =>
+    new Promise((resolve, reject) => {
+      const req = new EventEmitter();
+      req.query = query;
+      let output = "";
+      const headers = {};
+      const res = {
+        writableEnded: false,
+        setHeader(k, v) {
+          headers[k.toLowerCase()] = v;
+        },
+        write(chunk) {
+          output += chunk;
+          return true;
+        },
+        end() {
+          res.writableEnded = true;
+          resolve({ headers, output });
+        },
+        status(code) {
+          return {
+            json(body) {
+              resolve({ statusCode: code, body, headers, output });
+            },
+          };
+        },
+      };
+      fn(req, res, (err) => (err ? reject(err) : null));
+    });
+
+  // (a) Full CSV export streams all 651 rows (>500 limit) with BOM and proper CSV escaping
+  const allCsvRes = await runStreamCall(dailyCtrlCsv.exportCompletedTasksCsv, {
+    byData: "yes",
+    pS: "P",
+  });
+  assert.ok(allCsvRes.output.startsWith("\uFEFF"), "Must include UTF-8 BOM for Excel");
+  const allLines = allCsvRes.output.replace(/^\uFEFF/, "").trim().split(/\r\n/);
+  assert.strictEqual(allLines.length, 652); // 1 header + 651 data rows
+  assert.ok(allLines[1].includes('"Inspect ""valve"", line 1 floor"'), "Escapes quotes, commas, newlines");
+  assert.ok(allLines[1].includes('"Loose ""cap"", check"'));
+
+  // (b) Range + result + verification filter on CSV export
+  const filteredCsvRes = await runStreamCall(dailyCtrlCsv.exportCompletedTasksCsv, {
+    byData: "yes",
+    pS: "P",
+    fromDate: "2026-12-01",
+    toDate: "2026-12-05",
+    result: "NG",
+    verification: "VERIFIED",
+  });
+  const filteredLines = filteredCsvRes.output.replace(/^\uFEFF/, "").trim().split(/\r\n/);
+  assert.ok(filteredCsvRes.headers["content-disposition"].includes("Completed_Tasks_2026-12-01_to_2026-12-05.csv"));
+  assert.strictEqual(filteredLines.length > 1 && filteredLines.length < 652, true);
+  assert.ok(filteredLines.slice(1).every((line) => line.includes(",NG,") && line.includes("2026-12-0")));
+
+  // (c) Wide date range (>45 days) in getDailyStatusByCheckItem accurately counts & includes Oct item
+  const wideRangeOut = await makeCall(dailyCtrlCsv.getDailyStatusByCheckItem, {
+    query: { byData: "yes", pS: "P", fromDate: "2026-10-01", toDate: "2026-12-12", limit: "100" },
+  });
+  assert.strictEqual(wideRangeOut.body.total, 651);
+  assert.strictEqual(wideRangeOut.body.dailyStatusAll.length, 100);
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 
