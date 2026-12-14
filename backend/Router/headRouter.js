@@ -4,6 +4,7 @@ const {
   getHeadCheckList,
   getHeadMachineList,
   uploadImage,
+  removeImage,
   getAllMachineList,
   getUploadImage,
   saveData,
@@ -71,6 +72,7 @@ headRouter.route("/headMachineList").get(getHeadMachineList);
 headRouter.route("/allMachineList").get(getAllMachineList);
 headRouter.route("/machine/:id").get(getHeadMachineById);
 headRouter.route("/uploadImage").post(uploadSingleImage, uploadImage);
+headRouter.route("/removeImage").post(removeImage).delete(removeImage);
 headRouter.route("/saveData").post(upload.none(), saveData);
 headRouter.route("/insertData").post(upload.none(), insertData);
 headRouter.route("/delete/:id").delete(deleteCheckItem)
