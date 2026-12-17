@@ -682,6 +682,7 @@ const {
   buildEntryForMonthQueries,
   extractCheckItemMetrics,
   computeLivePendingData,
+  computeScheduledRangeData,
 } = require("../util/pendingCalculator");
 
 async function getStartDate(month, year) {
@@ -1993,4 +1994,21 @@ exports.getTbmOverallStatus = catchAsyncError(async (req, res, next) => {
     includeDetails,
   });
   return res.status(200).json(result);
+});
+
+exports.getScheduledCardsByDateRange = catchAsyncError(async (req, res, next) => {
+  try {
+    const result = await computeScheduledRangeData({
+      CheckItemModel: HeadModel,
+      DailyStatusModel: DailyStatus,
+      HolidayCalendarModel,
+      query: req.query,
+    });
+    return res.status(200).json(result);
+  } catch (err) {
+    if (err && err.statusCode) {
+      return next(new ErrorHandler(err.message, err.statusCode));
+    }
+    throw err;
+  }
 });

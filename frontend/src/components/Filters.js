@@ -23,6 +23,7 @@ import Select from "react-select";
 import { Button, Modal } from "react-bootstrap";
 import { Link, NavLink } from "react-router-dom";
 import Search_Modal from "./Search_Modal";
+import ScheduleExportModal from "./ScheduleExportModal";
 import SlideInNotification from "./common/Slicein";
 import { useCookies } from "react-cookie";
 import MultiLevelXAxisBarChart from "../BarChart";
@@ -139,6 +140,7 @@ function Filters() {
   const [showSearch, setShowSearch] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [showModals, setShowModals] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
 
   const [relativeUrl, setRelativeUrl] = useState("");
 
@@ -920,6 +922,26 @@ function Filters() {
               </button>
             </Link>
 
+            {/* Schedule List / Date-Range Export */}
+            <button
+              type="button"
+              onClick={() => setShowScheduleModal(true)}
+              className="btn btn-sm d-flex align-items-center gap-2 px-3 py-1 rounded-pill shadow-sm"
+              style={{
+                fontSize: "0.85rem",
+                fontWeight: 500,
+                background: "#ffffff",
+                color: "#475569",
+                border: "1px solid #cbd5e1",
+                transition: "all 0.2s ease",
+                cursor: "pointer",
+              }}
+              title="View & Download Date-Range Schedule (Past, Today & Future)"
+            >
+              <i className="bi bi-calendar2-week" style={{ color: "#4f46e5", fontSize: "0.95rem" }}></i>
+              <span>Schedule List</span>
+            </button>
+
             {/* TL/GL Verification */}
             {level >= 20 && (
               <Link to="/verification" style={{ textDecoration: "none" }}>
@@ -1035,6 +1057,11 @@ function Filters() {
       <MultiLevelXAxisBarChart showModal={showModal} setShowModal={setShowModal} chkDate={date} />
       {/* <Verification showModals={showModals} setShowModals={setShowModals} /> */}
       <Search_Modal showModal={showSearch} setShowModal={setShowSearch} />
+      <ScheduleExportModal
+        show={showScheduleModal}
+        onHide={() => setShowScheduleModal(false)}
+        filters={filters}
+      />
     </Fragment>
   );
 }
