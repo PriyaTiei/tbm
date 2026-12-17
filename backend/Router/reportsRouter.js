@@ -11,11 +11,13 @@ const {
     amVerifyItems,
     getVerifyItems,
     getTbmOverallStatus,
+    getScheduledCardsByDateRange,
 } = require("../controller/reportsController");
   
 const reportsRouter = express.Router();
 
 reportsRouter.route("/overallTbmStatus").get(getTbmOverallStatus);
+reportsRouter.route("/scheduledRange").get(getScheduledCardsByDateRange);
 reportsRouter.route("/tbmStatus").post(reportTBMStatus);
 reportsRouter.route("/pendingForLesser30Days").get(pendingForLesser30Days);
 reportsRouter.route("/pendingForGreater30Days").get(pendingForGreater30Days);

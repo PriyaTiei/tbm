@@ -563,9 +563,301 @@ const computeLivePendingData = async ({
   };
 };
 
+const DAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+const MAX_SCHEDULE_RANGE_DAYS = 366;
+
+const runLeanQuery = async (queryOrResult) => {
+  if (!queryOrResult) return [];
+  if (typeof queryOrResult.lean === "function") {
+    return (await queryOrResult.lean()) || [];
+  }
+  return (await queryOrResult) || [];
+};
+
+const buildHolidayMap = async ({ HolidayCalendarModel, startYMD, endYMD }) => {
+  const holidayMap = new Map();
+  if (!HolidayCalendarModel || !startYMD || !endYMD) return holidayMap;
+
+  const paddedStartMs = ymdToUtcMs(addDaysYMD(startYMD, -1));
+  const paddedEndMs = ymdToUtcMs(addDaysYMD(endYMD, 1));
+  if (paddedStartMs === null || paddedEndMs === null) return holidayMap;
+
+  const holidayQuery = HolidayCalendarModel.find({
+    deleted: { $ne: true },
+    date: {
+      $gte: new Date(paddedStartMs),
+      $lte: new Date(paddedEndMs + 86399999),
+    },
+  });
+  const holidayDocs = await runLeanQuery(holidayQuery);
+
+  holidayDocs.forEach((doc) => {
+    const ymd = normalizeYMD(doc?.date);
+    if (!ymd || ymd < startYMD || ymd > endYMD) return;
+    if (!holidayMap.has(ymd)) {
+      const reason = String(doc?.reason || "").trim();
+      holidayMap.set(ymd, reason || "Holiday");
+    }
+  });
+
+  return holidayMap;
+};
+
+const formatVerificationSummary = (statusDoc) => {
+  if (!statusDoc) return "-";
+  const approved = [];
+  if (statusDoc.tl) approved.push("TL");
+  if (statusDoc.gl) approved.push("GL");
+  if (statusDoc.am) approved.push("AM");
+  if (approved.length > 0) return approved.join(" / ");
+  const upper = String(statusDoc.result || "").trim().toUpperCase();
+  return upper === "OK" || upper === "NG" ? "Pending Approval" : "-";
+};
+
+const pickPreferredStatusDoc = (existingDoc, candidateDoc) => {
+  if (!existingDoc) return candidateDoc;
+  const isCompleted = (d) => ["OK", "NG"].includes(String(d?.result || "").trim().toUpperCase());
+  const existingDone = isCompleted(existingDoc);
+  const candidateDone = isCompleted(candidateDoc);
+  if (candidateDone !== existingDone) {
+    return candidateDone ? candidateDoc : existingDoc;
+  }
+  const existingTs = new Date(existingDoc.checkedAt || existingDoc.updatedAt || 0).getTime() || 0;
+  const candidateTs = new Date(candidateDoc.checkedAt || candidateDoc.updatedAt || 0).getTime() || 0;
+  return candidateTs >= existingTs ? candidateDoc : existingDoc;
+};
+
+const resolveScheduleRowStatus = (ymd, todayYMD, statusDoc) => {
+  if (statusDoc) {
+    const upper = String(statusDoc.result || "").trim().toUpperCase();
+    if (upper === "OK" || upper === "NG") return upper;
+  }
+  return ymd > todayYMD ? "Upcoming" : "Pending";
+};
+
+const matchesStatusFilter = (rowStatus, statusFilter) => {
+  const norm = String(statusFilter || "ALL").trim().toUpperCase();
+  switch (norm) {
+    case "ALL":
+      return true;
+    case "REMAINING":
+      return rowStatus === "Pending" || rowStatus === "Upcoming";
+    case "UPCOMING":
+      return rowStatus === "Upcoming";
+    case "PENDING":
+      return rowStatus === "Pending";
+    case "COMPLETED":
+      return rowStatus === "OK" || rowStatus === "NG";
+    default:
+      return true;
+  }
+};
+
+const formatActualMetricValue = (item, statusDoc) => {
+  if (!statusDoc) return "-";
+  const { latestActualValue } = extractCheckItemMetrics(item, statusDoc);
+  if (latestActualValue && latestActualValue !== "N/A") {
+    return latestActualValue;
+  }
+  if (statusDoc.value !== undefined && statusDoc.value !== null && String(statusDoc.value).trim() !== "") {
+    return String(statusDoc.value).trim();
+  }
+  return "-";
+};
+
+/**
+ * Compute day-by-day scheduled check items across a date range (past, today, and/or future),
+ * joining actual DailyStatus completion info where available and flagging/filtering holidays.
+ */
+const computeScheduledRangeData = async ({
+  CheckItemModel,
+  DailyStatusModel,
+  HolidayCalendarModel = null,
+  query = {},
+  asOfDate = null,
+}) => {
+  const todayYMD = normalizeYMD(asOfDate) || normalizeYMD(new Date());
+  const { fromYMD, toYMD } = normalizeDateRange(query);
+  const startYMD = fromYMD || toYMD || todayYMD;
+  const endYMD = toYMD || fromYMD || todayYMD;
+
+  const datePartsList = eachYMDInRange(startYMD, endYMD);
+  if (datePartsList.length === 0 || datePartsList.length > MAX_SCHEDULE_RANGE_DAYS) {
+    const err = new Error(
+      datePartsList.length === 0
+        ? "Invalid date range"
+        : `Date range cannot exceed ${MAX_SCHEDULE_RANGE_DAYS} days`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const excludeHolidays =
+    query.excludeHolidays === true ||
+    String(query.excludeHolidays || "").toLowerCase() === "true" ||
+    String(query.excludeHolidays || "") === "1";
+  const statusFilter = String(query.statusFilter || "ALL").trim().toUpperCase();
+
+  const [holidayMap, rawItems] = await Promise.all([
+    buildHolidayMap({ HolidayCalendarModel, startYMD, endYMD }),
+    runLeanQuery(CheckItemModel.find(buildCheckItemMatchCriteria(query))),
+  ]);
+
+  const checkItems = [...rawItems].sort((a, b) => {
+    const byLine = String(a?.line || "").localeCompare(String(b?.line || ""));
+    if (byLine !== 0) return byLine;
+    const byProc = String(a?.processNo || "").localeCompare(String(b?.processNo || ""));
+    if (byProc !== 0) return byProc;
+    const byCard = String(a?.cardNo || "").localeCompare(String(b?.cardNo || ""));
+    if (byCard !== 0) return byCard;
+    return String(a?.workDetail || "").localeCompare(String(b?.workDetail || ""));
+  });
+
+  const activeDates = excludeHolidays
+    ? datePartsList.filter((dp) => !holidayMap.has(dp.ymd))
+    : datePartsList;
+
+  const statusByKey = new Map();
+  if (checkItems.length > 0 && DailyStatusModel) {
+    const checkItemIds = checkItems.map((ci) => ci._id);
+    const paddedFrom = addDaysYMD(startYMD, -1);
+    const paddedTo = addDaysYMD(endYMD, 1);
+    const entryForOr = buildEntryForMonthQueries(paddedFrom, paddedTo);
+
+    if (entryForOr.length > 0) {
+      let dsQuery = DailyStatusModel.find({
+        checkItem: { $in: checkItemIds },
+        $or: entryForOr,
+      });
+      if (typeof dsQuery?.populate === "function") {
+        dsQuery = dsQuery.populate("user", "name");
+      }
+      const statusDocs = await runLeanQuery(dsQuery);
+      statusDocs.forEach((doc) => {
+        const entryYMD = normalizeYMD(doc?.entryFor);
+        if (!entryYMD || entryYMD < startYMD || entryYMD > endYMD) return;
+        const key = `${String(doc.checkItem)}|${entryYMD}`;
+        statusByKey.set(key, pickPreferredStatusDoc(statusByKey.get(key), doc));
+      });
+    }
+  }
+
+  const items = [];
+  const uniqueFilteredIds = new Set();
+  const uniqueScheduledIds = new Set();
+  let totalScheduled = 0;
+  let okCount = 0;
+  let ngCount = 0;
+  let pendingCount = 0;
+  let upcomingCount = 0;
+  let holidayOccurrences = 0;
+
+  activeDates.forEach((dp) => {
+    const isHoliday = holidayMap.has(dp.ymd);
+    const holidayReason = holidayMap.get(dp.ymd) || "";
+    const holidayDisplay = isHoliday ? `Yes - ${holidayReason}` : "No";
+    const dayName = DAY_NAMES[dp.dayOfWeek] || "";
+
+    checkItems.forEach((item) => {
+      if (!isItemScheduledForDate(item, dp)) return;
+
+      const itemIdStr = String(item._id);
+      const statusDoc = statusByKey.get(`${itemIdStr}|${dp.ymd}`) || null;
+      const rowStatus = resolveScheduleRowStatus(dp.ymd, todayYMD, statusDoc);
+
+      totalScheduled += 1;
+      uniqueScheduledIds.add(itemIdStr);
+      if (rowStatus === "OK") okCount += 1;
+      else if (rowStatus === "NG") ngCount += 1;
+      else if (rowStatus === "Pending") pendingCount += 1;
+      else upcomingCount += 1;
+      if (isHoliday) holidayOccurrences += 1;
+
+      if (!matchesStatusFilter(rowStatus, statusFilter)) return;
+
+      uniqueFilteredIds.add(itemIdStr);
+      const { measurement, standardValue } = extractCheckItemMetrics(item, statusDoc);
+      const actualValue = formatActualMetricValue(item, statusDoc);
+      const remarks =
+        statusDoc?.remarks !== undefined && statusDoc?.remarks !== null && String(statusDoc.remarks).trim() !== ""
+          ? String(statusDoc.remarks).trim()
+          : "-";
+      const checkedBy =
+        String(statusDoc?.checkedBy || statusDoc?.user?.name || "").trim() || "-";
+
+      items.push({
+        scheduledDate: dp.ymd,
+        dayName,
+        status: rowStatus,
+        isHoliday,
+        holidayReason,
+        holidayDisplay,
+        holidayOperation: item.holidayOperation ? String(item.holidayOperation).trim() : "-",
+        checkItemId: itemIdStr,
+        pS: item.pS || "",
+        rS: item.rS || "",
+        group: item.group || "-",
+        line: item.line || "-",
+        processNo: item.processNo || "-",
+        cardNo: item.cardNo || "-",
+        model: item.model || "-",
+        workDetail: item.workDetail || "-",
+        cycle: item.cycle || "-",
+        action: item.action || "-",
+        methodWssNo: item.methodWssNo || "-",
+        criterion: item.criterion || "-",
+        measurement: measurement !== "N/A" ? measurement : "-",
+        standardValue: standardValue !== "N/A" ? standardValue : "-",
+        actualValue,
+        remarks,
+        checkedBy,
+        verification: formatVerificationSummary(statusDoc),
+        wHr: item.wHr || "-",
+        workTime: item.workTime || "-",
+        workManpower: item.workManpower || "-",
+      });
+    });
+  });
+
+  return {
+    success: true,
+    startDate: startYMD,
+    endDate: endYMD,
+    todayDate: todayYMD,
+    excludeHolidays,
+    statusFilter,
+    holidaysInRange: Array.from(holidayMap.entries())
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([date, reason]) => ({ date, reason })),
+    summary: {
+      totalScheduled,
+      okCount,
+      ngCount,
+      completedCount: okCount + ngCount,
+      pendingCount,
+      upcomingCount,
+      holidayOccurrences,
+      holidayDatesCount: holidayMap.size,
+      filteredCount: items.length,
+      uniqueScheduledCardCount: uniqueScheduledIds.size,
+      uniqueCardCount: uniqueFilteredIds.size,
+    },
+    items,
+  };
+};
+
 module.exports = {
   IST_OFFSET_MS,
   DEFAULT_LOOKBACK_DAYS,
+  MAX_SCHEDULE_RANGE_DAYS,
   escapeRegex,
   normalizeYMD,
   ymdToUtcMs,
@@ -584,4 +876,5 @@ module.exports = {
   resolveItemStartYMD,
   extractCheckItemMetrics,
   computeLivePendingData,
+  computeScheduledRangeData,
 };
