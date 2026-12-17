@@ -820,6 +820,12 @@ import AllMachineLine from "./AllMachineLine";
 import AllMachineCard from "./AllMachineCard";
 import Loading from "../Loading";
 import styles from "../styles/smilecard.module.css";
+import {
+  filterMachineDataByDateRange,
+  formatYMDDisplay,
+  getOrderedDateRangeYMD,
+  parseYMDToDateParts,
+} from "./allMachineDateFilter";
 
 // API Configuration
 const getApiBaseUrl = () => {
@@ -834,83 +840,6 @@ const getApiBaseUrl = () => {
 };
 
 const API_BASE_URL = getApiBaseUrl();
-
-// Date range filter utility functions
-const getWeekOfMonth = (date) => {
-  const firstDay = new Date(date.getFullYear(), date.getMonth(), 1);
-  const dayOfMonth = date.getDate();
-  const firstWeekday = firstDay.getDay();
-  return Math.ceil((dayOfMonth + firstWeekday) / 7);
-};
-
-const generateCardDates = (cardData, yearRange = 2) => {
-  const dates = [];
-  const currentYear = new Date().getFullYear();
-  const startYear = currentYear - yearRange;
-  const endYear = currentYear + yearRange;
-
-  // Safely extract arrays and ensure they are arrays
-  const years = Array.isArray(cardData.y) ? cardData.y : [];
-  const months = Array.isArray(cardData.m) ? cardData.m : [];
-  const weeks = Array.isArray(cardData.w) ? cardData.w : [];
-  const days = Array.isArray(cardData.d) ? cardData.d : [];
-
-  // If any required array is empty, return empty dates
-  if (years.length === 0 || months.length === 0 || weeks.length === 0 || days.length === 0) {
-    return dates;
-  }
-
-  for (let year = startYear; year <= endYear; year++) {
-    // Check if this year should be included
-    const shouldIncludeYear = years.includes(9999) || years.includes(year);
-    if (!shouldIncludeYear) continue;
-
-    for (let month = 0; month < 12; month++) {
-      // Check if this month should be included (months in data are 1-12, but JS uses 0-11)
-      const shouldIncludeMonth = months.includes(9999) || months.includes(month + 1);
-      if (!shouldIncludeMonth) continue;
-
-      // Get all days in this month
-      const daysInMonth = new Date(year, month + 1, 0).getDate();
-      
-      for (let day = 1; day <= daysInMonth; day++) {
-        const date = new Date(year, month, day);
-        const dayOfWeek = date.getDay(); // 0 = Sunday, 1 = Monday, etc.
-        const weekOfMonth = getWeekOfMonth(date);
-
-        // Check if this day of week should be included
-        const shouldIncludeDay = days.includes(9999) || days.includes(dayOfWeek);
-        if (!shouldIncludeDay) continue;
-
-        // Check if this week should be included
-        const shouldIncludeWeek = weeks.includes(9999) || weeks.includes(weekOfMonth);
-        if (!shouldIncludeWeek) continue;
-
-        dates.push(new Date(date));
-      }
-    }
-  }
-
-  return dates;
-};
-
-const isCardVisibleInDateRange = (cardData, startDate, endDate) => {
-  if (!startDate || !endDate) return true; // No filter applied
-  
-  const cardDates = generateCardDates(cardData);
-  
-  return cardDates.some(cardDate => 
-    cardDate >= startDate && cardDate <= endDate
-  );
-};
-
-const filterProcessDataByDateRange = (processData, startDate, endDate) => {
-  if (!startDate || !endDate || !processData) return processData;
-  
-  return processData.filter(cardData => 
-    isCardVisibleInDateRange(cardData, startDate, endDate)
-  );
-};
 
 export default function AllMachine() {
   const dispatch = useDispatch();
@@ -961,26 +890,46 @@ export default function AllMachine() {
 
   // Date range filter handlers
   const handleDateRangeChange = (field, value) => {
-    setDateRangeFilter(prev => ({
-      ...prev,
-      [field]: value,
-      applied: false // Reset applied status when dates change
-    }));
+    setDateRangeFilter((prev) => {
+      const next = { ...prev, [field]: value };
+      const hasValidRange = Boolean(
+        parseYMDToDateParts(next.startDate) && parseYMDToDateParts(next.endDate)
+      );
+      return {
+        ...next,
+        applied: prev.enabled && hasValidRange,
+      };
+    });
   };
 
   const toggleDateRangeFilter = () => {
-    setDateRangeFilter(prev => ({
-      ...prev,
-      enabled: !prev.enabled,
-      applied: false // Reset applied status when toggling
-    }));
+    setDateRangeFilter((prev) => {
+      const nextEnabled = !prev.enabled;
+      const hasValidRange = Boolean(
+        parseYMDToDateParts(prev.startDate) && parseYMDToDateParts(prev.endDate)
+      );
+      return {
+        ...prev,
+        enabled: nextEnabled,
+        applied: nextEnabled && hasValidRange,
+      };
+    });
   };
 
   const applyDateRangeFilter = () => {
-    if (dateRangeFilter.startDate && dateRangeFilter.endDate) {
-      setDateRangeFilter(prev => ({
+    if (
+      parseYMDToDateParts(dateRangeFilter.startDate) &&
+      parseYMDToDateParts(dateRangeFilter.endDate)
+    ) {
+      const { startYMD, endYMD } = getOrderedDateRangeYMD(
+        dateRangeFilter.startDate,
+        dateRangeFilter.endDate
+      );
+      setDateRangeFilter((prev) => ({
         ...prev,
-        applied: true
+        startDate: startYMD,
+        endDate: endYMD,
+        applied: true,
       }));
     }
   };
@@ -994,10 +943,11 @@ export default function AllMachine() {
     });
   };
 
-  // Apply date range filter to machine data
+  // Apply line filter and date range filter to machine data
   const getFilteredMachineData = () => {
     let baseData = machineData;
     if (machineData.success && Array.isArray(machineData.machineData) && filters.line) {
+      const selectedLineTrimmed = String(filters.line).trim();
       baseData = {
         ...machineData,
         machineData: machineData.machineData.filter((item) => {
@@ -1005,58 +955,21 @@ export default function AllMachine() {
           if (filters.line === "Assembly") return group === "Assembly";
           if (filters.line === "Machining") return group === "Machining";
           if (filters.line === "Other Lines") return group === "Other Lines";
-          return item.line === filters.line;
+          return String(item.line || "").trim() === selectedLineTrimmed;
         }),
       };
     }
 
-    if (!baseData.success || !dateRangeFilter.enabled || !dateRangeFilter.applied || !dateRangeFilter.startDate || !dateRangeFilter.endDate) {
-      return baseData;
-    }
-
-    const startDate = new Date(dateRangeFilter.startDate);
-    const endDate = new Date(dateRangeFilter.endDate);
-    // Set end date to end of day
-    endDate.setHours(23, 59, 59, 999);
-
-    const filteredMachineData = machineData.machineData.map(item => {
-      if (!item.processList) return item;
-
-      const filteredProcessList = item.processList.map(processItem => {
-        const filteredProcessData = filterProcessDataByDateRange(
-          processItem.processData, 
-          startDate, 
-          endDate
-        );
-
-        return {
-          ...processItem,
-          processData: filteredProcessData
-        };
-      }).filter(processItem => processItem.processData.length > 0); // Remove processes with no cards
-
-      // Recalculate counts based on filtered data
-      const newCounts = {};
-      filteredProcessList.forEach(processItem => {
-        newCounts[processItem.processNo] = processItem.processData.length;
-      });
-
-      return {
-        ...item,
-        processList: filteredProcessList,
-        counts: newCounts
-      };
-    }).filter(item => item.processList.length > 0); // Remove lines with no processes
-
-    return {
-      ...machineData,
-      machineData: filteredMachineData
-    };
+    return filterMachineDataByDateRange(baseData, dateRangeFilter);
   };
 
   // Card view handlers
-  const handleCardClick = (processData) => {
+  const handleCardClick = (processData, processNo) => {
     dispatch(setProcessData(processData));
+    try {
+      sessionStorage.setItem("tbm_allMachine_processData", JSON.stringify(processData || []));
+      sessionStorage.setItem("tbm_allMachine_processNo", processNo || "");
+    } catch (err) {}
   };
 
   // Table view functions
@@ -1199,7 +1112,15 @@ export default function AllMachine() {
         fetchAllDetails();
       }
     }
-  }, [viewMode, dateRangeFilter.applied, machineData]);
+  }, [
+    viewMode,
+    dateRangeFilter.applied,
+    dateRangeFilter.enabled,
+    dateRangeFilter.startDate,
+    dateRangeFilter.endDate,
+    filters.line,
+    machineData,
+  ]);
 
   const exportToExcel = async () => {
     const workbook = new ExcelJS.Workbook();
@@ -1338,21 +1259,27 @@ export default function AllMachine() {
               </div>
             </div>
           </div>
-          {dateRangeFilter.applied && dateRangeFilter.startDate && dateRangeFilter.endDate && (
-            <div className="mt-3">
-              <div className="alert alert-info mb-0" role="alert">
-                <i className="bi bi-info-circle me-2"></i>
-                <strong>Active Filter:</strong> Showing cards that should appear between{' '}
-                <strong>{new Date(dateRangeFilter.startDate).toLocaleDateString()}</strong> and{' '}
-                <strong>{new Date(dateRangeFilter.endDate).toLocaleDateString()}</strong>
+          {dateRangeFilter.applied && dateRangeFilter.startDate && dateRangeFilter.endDate && (() => {
+            const { startYMD, endYMD } = getOrderedDateRangeYMD(
+              dateRangeFilter.startDate,
+              dateRangeFilter.endDate
+            );
+            return (
+              <div className="mt-3">
+                <div className="alert alert-info mb-0" role="alert">
+                  <i className="bi bi-info-circle me-2"></i>
+                  <strong>Active Filter:</strong> Showing cards scheduled between{' '}
+                  <strong>{formatYMDDisplay(startYMD)}</strong> and{' '}
+                  <strong>{formatYMDDisplay(endYMD)}</strong>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
           {dateRangeFilter.enabled && !dateRangeFilter.applied && dateRangeFilter.startDate && dateRangeFilter.endDate && (
             <div className="mt-3">
               <div className="alert alert-warning mb-0" role="alert">
                 <i className="bi bi-exclamation-triangle me-2"></i>
-                Date range selected but not applied. Click <strong>"Apply Filter"</strong> to filter the results.
+                Please enter valid Start and End dates (year 1900–2100) or click <strong>"Apply Filter"</strong>.
               </div>
             </div>
           )}
@@ -1364,10 +1291,11 @@ export default function AllMachine() {
   // Render Card View
   const renderCardView = () => {
     const filteredData = getFilteredMachineData();
-    
+    const hasMachines = filteredData.success && Array.isArray(filteredData.machineData) && filteredData.machineData.length > 0;
+
     return (
       <div className="overflow-auto" style={{height:"85vh", paddingBottom: "10%"}}>
-        {filteredData.success
+        {hasMachines
           ? filteredData.machineData.map((item, i) => {
               const totalCount = Object.values(item.counts).reduce((acc, curr) => acc + curr, 0);
               return (
@@ -1392,7 +1320,12 @@ export default function AllMachine() {
                     {item.processList ? item.processList.map((processItem) => (
                       <Fragment key={processItem.processNo}>
                         <Link
-                          to={`/allMachine/cardDetails/`}
+                          to={`/allMachine/cardDetails?processNo=${encodeURIComponent(processItem.processNo || "")}&page=1`}
+                          state={{
+                            processData: processItem.processData,
+                            processNo: processItem.processNo,
+                            page: 1,
+                          }}
                           style={{ textDecoration: "none" }}
                         >
                           <div
@@ -1408,7 +1341,7 @@ export default function AllMachine() {
                               transition: "all 0.2s ease-in-out",
                               cursor: "pointer",
                             }}
-                            onClick={() => handleCardClick(processItem.processData)}
+                            onClick={() => handleCardClick(processItem.processData, processItem.processNo)}
                             onMouseEnter={(e) => {
                               e.currentTarget.style.transform = "translateY(-4px)";
                               e.currentTarget.style.boxShadow = "0 6px 14px rgba(37, 99, 235, 0.12)";
@@ -1456,7 +1389,13 @@ export default function AllMachine() {
                 </Fragment>
               );
             })
-          : null}
+          : filteredData.success ? (
+            <div className="text-center text-muted py-5">
+              <i className="bi bi-calendar-x fs-2 d-block mb-2"></i>
+              No check items scheduled
+              {dateRangeFilter.enabled && dateRangeFilter.applied ? " in the selected date range." : "."}
+            </div>
+          ) : null}
       </div>
     );
   };
