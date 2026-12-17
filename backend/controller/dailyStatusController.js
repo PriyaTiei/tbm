@@ -593,11 +593,78 @@ const matchesEntryRange = (doc, fromYMD, toYMD) => {
   return true;
 };
 
+const matchesHistorySearch = (doc, ci = {}, rawSearch = "") => {
+  const trimmed = String(rawSearch || "").trim().toLowerCase();
+  if (!trimmed) return true;
+
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  const entryDate = normalizeYMD(doc.entryFor) || normalizeYMD(doc.checkedAt) || "";
+  const dmySlash =
+    entryDate && entryDate.length === 10
+      ? `${entryDate.slice(8, 10)}/${entryDate.slice(5, 7)}/${entryDate.slice(0, 4)}`
+      : "";
+  const dmyDash =
+    entryDate && entryDate.length === 10
+      ? `${entryDate.slice(8, 10)}-${entryDate.slice(5, 7)}-${entryDate.slice(0, 4)}`
+      : "";
+  const checkedTime = formatISTDateTime(doc.checkedAt);
+  const checkedDmySlash =
+    checkedTime && checkedTime !== "--" && checkedTime.length >= 10
+      ? `${checkedTime.slice(8, 10)}/${checkedTime.slice(5, 7)}/${checkedTime.slice(0, 4)}`
+      : "";
+  const valueText = formatCsvMeasurementValue(doc);
+
+  const combined = [
+    doc.checkedBy,
+    doc.user?.name,
+    doc.remarks,
+    doc.result,
+    valueText,
+    entryDate,
+    doc.entryFor,
+    dmySlash,
+    dmyDash,
+    checkedTime,
+    checkedDmySlash,
+    ci?.line,
+    ci?.processNo,
+    ci?.workDetail,
+    ci?.cardNo,
+    ci?.group,
+  ]
+    .filter((v) => v !== undefined && v !== null && v !== "")
+    .join(" ")
+    .toLowerCase();
+
+  return tokens.every((tok) => combined.includes(tok));
+};
+
+const runHistoryFind = async (filter, { skip = 0, limit = null } = {}) => {
+  let queryExec = DailyStatusModel.find(filter);
+  if (typeof queryExec?.populate === "function") {
+    queryExec = queryExec.populate("user", "name");
+  }
+  if (typeof queryExec?.sort === "function") {
+    queryExec = queryExec.sort({ checkedAt: -1, _id: -1 });
+  }
+  if (limit !== null && typeof queryExec?.skip === "function") {
+    queryExec = queryExec.skip(skip);
+  }
+  if (limit !== null && typeof queryExec?.limit === "function") {
+    queryExec = queryExec.limit(limit);
+  }
+  if (typeof queryExec?.lean === "function") {
+    return await queryExec.lean();
+  }
+  return await queryExec;
+};
+
 exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
-  const { limit, page } = req.query;
+  const { limit, page, search } = req.query;
   const limitNum = Math.min(500, Math.max(10, parseInt(limit, 10) || 100));
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const skip = (pageNum - 1) * limitNum;
+  const hasSearch = Boolean(search && String(search).trim() !== "");
 
   const { empty, filter, checkItemMap, fromYMD, toYMD, needsJsDateFilter } =
     await prepareDailyStatusHistoryQuery(req.query);
@@ -615,32 +682,35 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
   let rawDailyStatusAll = [];
   let totalCount = 0;
 
-  if (!needsJsDateFilter) {
+  if (!needsJsDateFilter && !hasSearch) {
     const [docs, count] = await Promise.all([
-      DailyStatusModel.find(filter)
-        .sort({ checkedAt: -1, _id: -1 })
-        .skip(skip)
-        .limit(limitNum)
-        .lean(),
+      runHistoryFind(filter, { skip, limit: limitNum }),
       DailyStatusModel.countDocuments(filter),
     ]);
     rawDailyStatusAll = docs;
     totalCount = count;
   } else {
-    // Wide date range (>45 days or single-sided bound): filter entryYMD precisely before paginating
-    const docs = await DailyStatusModel.find(filter)
-      .sort({ checkedAt: -1, _id: -1 })
-      .lean();
-    const matched = docs.filter((doc) => matchesEntryRange(doc, fromYMD, toYMD));
+    // Wide date range (>45 days / single-sided bound) or full-DB search:
+    // scan all matching rows across history before slicing the requested page
+    const docs = await runHistoryFind(filter);
+    const matched = docs.filter((doc) => {
+      if (needsJsDateFilter && !matchesEntryRange(doc, fromYMD, toYMD)) return false;
+      if (hasSearch && !matchesHistorySearch(doc, checkItemMap.get(String(doc.checkItem)), search)) {
+        return false;
+      }
+      return true;
+    });
     totalCount = matched.length;
     rawDailyStatusAll = matched.slice(skip, skip + limitNum);
   }
 
   const dailyStatusAll = rawDailyStatusAll.map((doc) => {
     const ci = checkItemMap.get(String(doc.checkItem));
+    const resolvedCheckedBy = doc.checkedBy || doc.user?.name || "";
+    const enriched = resolvedCheckedBy !== doc.checkedBy ? { ...doc, checkedBy: resolvedCheckedBy } : { ...doc };
     return ci
       ? {
-          ...doc,
+          ...enriched,
           checkItemInfo: {
             line: ci.line,
             processNo: ci.processNo,
@@ -651,7 +721,7 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
             group: ci.group,
           },
         }
-      : doc;
+      : enriched;
   });
 
   return res.status(200).json({
@@ -665,7 +735,7 @@ exports.getDailyStatusByCheckItem = catchAsyncError(async (req, res, next) => {
 
 exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
   const { byData, search } = req.query;
-  const searchLower = search ? String(search).trim().toLowerCase() : "";
+  const hasSearch = Boolean(search && String(search).trim() !== "");
 
   const { empty, filter, checkItemMap, fromYMD, toYMD, needsJsDateFilter } =
     await prepareDailyStatusHistoryQuery(req.query);
@@ -739,10 +809,12 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
     }
   });
 
-  const queryExec = DailyStatusModel.find(filter)
-    .select("checkItem entryFor checkedAt result value m_spec remarks checkedBy tl tlComment gl glComment am amComment")
-    .sort({ checkedAt: -1, _id: -1 })
-    .lean();
+  let queryExec = DailyStatusModel.find(filter)
+    .select("checkItem user entryFor checkedAt result value m_spec remarks checkedBy tl tlComment gl glComment am amComment");
+  if (typeof queryExec?.populate === "function") {
+    queryExec = queryExec.populate("user", "name");
+  }
+  queryExec = queryExec.sort({ checkedAt: -1, _id: -1 }).lean();
 
   const iterable =
     typeof queryExec.cursor === "function"
@@ -760,17 +832,10 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
     const ci = checkItemMap.get(String(doc.checkItem)) || {};
     const entryDate = normalizeYMD(doc.entryFor) || normalizeYMD(doc.checkedAt) || "--";
     const valueText = formatCsvMeasurementValue(doc);
+    const checkedByDisplay = doc.checkedBy || doc.user?.name || "--";
 
-    if (searchLower) {
-      const matchesSearch =
-        String(doc.checkedBy || "").toLowerCase().includes(searchLower) ||
-        String(doc.remarks || "").toLowerCase().includes(searchLower) ||
-        valueText.toLowerCase().includes(searchLower) ||
-        entryDate.toLowerCase().includes(searchLower) ||
-        String(ci.line || "").toLowerCase().includes(searchLower) ||
-        String(ci.processNo || "").toLowerCase().includes(searchLower) ||
-        String(ci.workDetail || "").toLowerCase().includes(searchLower);
-      if (!matchesSearch) continue;
+    if (hasSearch && !matchesHistorySearch(doc, ci, search)) {
+      continue;
     }
 
     rowIdx += 1;
@@ -791,7 +856,7 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
             doc.result || "--",
             valueText,
             doc.remarks || "--",
-            doc.checkedBy || "--",
+            checkedByDisplay,
             checkedTime,
             tlLabel,
             doc.tlComment || "",
@@ -806,7 +871,7 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
             doc.result || "--",
             valueText,
             doc.remarks || "--",
-            doc.checkedBy || "--",
+            checkedByDisplay,
             checkedTime,
             tlLabel,
             doc.tlComment || "",

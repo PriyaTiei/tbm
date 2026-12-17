@@ -2000,6 +2000,538 @@ async function runTests() {
   assert.strictEqual(ds20Records[0].result, "NG");
   assert.strictEqual(ds20Records[0].remarks, "Updated via padded date");
 
+  // 21. computeScheduledRangeData + /reports/scheduledRange + frontend Excel builder
+  const { computeScheduledRangeData } = require("../util/pendingCalculator");
+  const schedItems = [
+    {
+      _id: "sched_daily_1",
+      line: "Assembly-BS",
+      processNo: "E/G NO.&Type Engraving",
+      cardNo: "C-101",
+      model: "TNGA",
+      group: "A",
+      pS: "P",
+      rS: "133",
+      workDetail: "Relay check",
+      cycle: "1/1D",
+      action: "Inspect",
+      methodWssNo: "Visual",
+      criterion: "No damage",
+      holidayOperation: "Shift to next working day",
+      wHr: "0.5",
+      workManpower: "1",
+      m_spec: [{ m_lable: "Temp", m_unit: "C", m_criteria: "<50" }],
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [9999],
+      isDeleted: false,
+    },
+    {
+      _id: "sched_friday_1",
+      line: "Assembly-BS",
+      processNo: "Piston insertion support",
+      cardNo: "C-102",
+      model: "TNGA",
+      group: "B",
+      pS: "P",
+      rS: "133",
+      workDetail: "Weekly belt check",
+      cycle: "1/1W",
+      action: "Check tension",
+      criterion: "Tight",
+      holidayOperation: "Must run on holiday",
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [5], // Friday (Dec 4, Dec 11, Dec 18 in Dec 2026)
+      isDeleted: false,
+    },
+    {
+      _id: "sched_sunday_1",
+      line: "Head",
+      processNo: "OP100B",
+      cardNo: "C-103",
+      model: "TNGA",
+      group: "A",
+      pS: "P",
+      rS: "133",
+      workDetail: "Sunday special check",
+      cycle: "1/1W",
+      action: "Clean filter",
+      criterion: "Clean",
+      y: [9999],
+      m: [9999],
+      w: [9999],
+      d: [7], // Explicit Sunday (Dec 6, Dec 13 in Dec 2026)
+      isDeleted: false,
+    },
+  ];
+
+  const schedStatuses = [
+    {
+      _id: "sds_1",
+      checkItem: "sched_daily_1",
+      entryFor: "2026-12-3", // unpadded should still normalize to 2026-12-03
+      result: "OK",
+      value: "42",
+      remarks: "Done on time",
+      checkedBy: "Operator A",
+      tl: true,
+      gl: false,
+      am: false,
+      m_spec: [{ m_lable: "Temp", m_value: 42, m_unit: "C" }],
+      checkedAt: new Date("2026-12-03T10:00:00Z"),
+    },
+    {
+      _id: "sds_2",
+      checkItem: "sched_friday_1",
+      entryFor: "2026-12-04",
+      result: "NG",
+      value: "Loose",
+      remarks: "Belt slack",
+      checkedBy: "Operator B",
+      tl: true,
+      gl: true,
+      am: false,
+      checkedAt: new Date("2026-12-04T11:00:00Z"),
+    },
+    {
+      _id: "sds_3",
+      checkItem: "sched_daily_1",
+      entryFor: "2026-12-17",
+      result: "PENDING", // explicit PENDING record still counts as Pending on 2026-12-17
+    },
+  ];
+
+  const schedHolidays = [
+    { _id: "hol_1", date: new Date("2026-12-18T00:00:00.000Z"), reason: "Annual Shutdown", deleted: false },
+    { _id: "hol_2", date: new Date("2026-12-19T00:00:00.000Z"), reason: "Deleted Holiday", deleted: true },
+  ];
+
+  const MockSchedCheckItem = makeMockCheckItemModel(schedItems);
+  const MockSchedDailyStatus = {
+    find(q = {}) {
+      const idSet = new Set((q.checkItem?.$in || []).map(String));
+      const matched = schedStatuses.filter((d) => idSet.has(String(d.checkItem)));
+      const chain = {
+        populate() {
+          return chain;
+        },
+        lean: async () => matched,
+        then(res, rej) {
+          return Promise.resolve(matched).then(res, rej);
+        },
+      };
+      return chain;
+    },
+  };
+  const MockHolidayModel = {
+    find(q = {}) {
+      const active = schedHolidays.filter((h) => !h.deleted);
+      return {
+        lean: async () => active,
+      };
+    },
+  };
+
+  // Range 2026-12-01..2026-12-19 with asOfDate=2026-12-17:
+  // Daily item (Mon-Sat in Dec 1..19): 17 days (Sundays Dec 6, Dec 13 skipped)
+  // Friday item (Dec 4, 11, 18): 3 occurrences
+  // Sunday item (Dec 6, 13): 2 occurrences -> total 22 scheduled
+  const rangeAll = await computeScheduledRangeData({
+    CheckItemModel: MockSchedCheckItem,
+    DailyStatusModel: MockSchedDailyStatus,
+    HolidayCalendarModel: MockHolidayModel,
+    query: { fromDate: "2026-12-01", toDate: "2026-12-19", pS: "P" },
+    asOfDate: "2026-12-17",
+  });
+  assert.strictEqual(rangeAll.success, true);
+  assert.strictEqual(rangeAll.summary.totalScheduled, 22);
+  assert.strictEqual(rangeAll.summary.okCount, 1);
+  assert.strictEqual(rangeAll.summary.ngCount, 1);
+  assert.strictEqual(rangeAll.summary.upcomingCount, 3); // Dec 18 (daily + friday) + Dec 19 (daily)
+  assert.strictEqual(rangeAll.summary.pendingCount, 17);
+  assert.strictEqual(rangeAll.summary.holidayDatesCount, 1);
+  assert.strictEqual(rangeAll.holidaysInRange.length, 1);
+  assert.strictEqual(rangeAll.holidaysInRange[0].reason, "Annual Shutdown");
+
+  const dec3OkRow = rangeAll.items.find(
+    (r) => r.scheduledDate === "2026-12-03" && r.checkItemId === "sched_daily_1"
+  );
+  assert.strictEqual(dec3OkRow.status, "OK");
+  assert.strictEqual(dec3OkRow.actualValue, "42");
+  assert.strictEqual(dec3OkRow.verification, "TL");
+
+  const dec4NgRow = rangeAll.items.find(
+    (r) => r.scheduledDate === "2026-12-04" && r.checkItemId === "sched_friday_1"
+  );
+  assert.strictEqual(dec4NgRow.status, "NG");
+  assert.strictEqual(dec4NgRow.actualValue, "Loose");
+  assert.strictEqual(dec4NgRow.verification, "TL / GL");
+
+  const dec18HolRows = rangeAll.items.filter((r) => r.scheduledDate === "2026-12-18");
+  assert.strictEqual(dec18HolRows.length, 2);
+  assert.strictEqual(dec18HolRows.every((r) => r.isHoliday === true && r.status === "Upcoming"), true);
+  assert.strictEqual(dec18HolRows[0].holidayDisplay, "Yes - Annual Shutdown");
+
+  // Sundays skipped for wildcard item, included for explicit d:[7]
+  assert.strictEqual(rangeAll.items.some((r) => r.scheduledDate === "2026-12-06" && r.checkItemId === "sched_daily_1"), false);
+  assert.strictEqual(rangeAll.items.some((r) => r.scheduledDate === "2026-12-06" && r.checkItemId === "sched_sunday_1"), true);
+
+  // excludeHolidays=true skips 2026-12-18 occurrences
+  const rangeNoHol = await computeScheduledRangeData({
+    CheckItemModel: MockSchedCheckItem,
+    DailyStatusModel: MockSchedDailyStatus,
+    HolidayCalendarModel: MockHolidayModel,
+    query: { fromDate: "2026-12-01", toDate: "2026-12-19", pS: "P", excludeHolidays: "true" },
+    asOfDate: "2026-12-17",
+  });
+  assert.strictEqual(rangeNoHol.items.some((r) => r.scheduledDate === "2026-12-18"), false);
+  assert.strictEqual(rangeNoHol.summary.totalScheduled, 20);
+
+  // statusFilter modes: REMAINING, UPCOMING, COMPLETED
+  const rangeRemaining = await computeScheduledRangeData({
+    CheckItemModel: MockSchedCheckItem,
+    DailyStatusModel: MockSchedDailyStatus,
+    HolidayCalendarModel: MockHolidayModel,
+    query: { fromDate: "2026-12-01", toDate: "2026-12-19", pS: "P", statusFilter: "REMAINING" },
+    asOfDate: "2026-12-17",
+  });
+  assert.strictEqual(rangeRemaining.items.length, 20);
+  assert.strictEqual(rangeRemaining.items.every((r) => r.status === "Pending" || r.status === "Upcoming"), true);
+
+  const rangeUpcoming = await computeScheduledRangeData({
+    CheckItemModel: MockSchedCheckItem,
+    DailyStatusModel: MockSchedDailyStatus,
+    HolidayCalendarModel: MockHolidayModel,
+    query: { fromDate: "2026-12-01", toDate: "2026-12-19", pS: "P", statusFilter: "UPCOMING" },
+    asOfDate: "2026-12-17",
+  });
+  assert.strictEqual(rangeUpcoming.items.length, 3);
+  assert.strictEqual(rangeUpcoming.items.every((r) => r.status === "Upcoming"), true);
+
+  // Controller endpoint /reports/scheduledRange
+  const origLoad21 = Module._load;
+  delete require.cache[require.resolve("../controller/reportsController")];
+  let reportsCtrl21;
+  Module._load = function (request, parent, isMain) {
+    if (request.includes("chekItemModel")) return MockSchedCheckItem;
+    if (request.includes("dailyStatusModel")) return MockSchedDailyStatus;
+    if (request.includes("holidayCalendarModel")) return MockHolidayModel;
+    if (request.includes("pendingTaskModel") || request.includes("dailyStatusVerificationModel")) return {};
+    if (request.includes("apiFeature")) return function () {};
+    if (request.includes("getObjectType")) return { ObjectId: MockObjectId20 };
+    if (request.includes("catchAsyncError")) return (fn) => fn;
+    if (request.includes("errorHandling")) {
+      return class ErrorHandler extends Error {
+        constructor(msg, code) {
+          super(msg);
+          this.statusCode = code;
+        }
+      };
+    }
+    return origLoad21.apply(this, arguments);
+  };
+  try {
+    reportsCtrl21 = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad21;
+  }
+
+  const ctrlRangeRes = await makeCall(reportsCtrl21.getScheduledCardsByDateRange, {
+    query: { fromDate: "2026-12-18", toDate: "2026-12-19", pS: "P" },
+  });
+  assert.strictEqual(ctrlRangeRes.statusCode, 200);
+  assert.strictEqual(ctrlRangeRes.body.success, true);
+  assert.strictEqual(ctrlRangeRes.body.items.length, 3);
+
+  let tooLongErr = null;
+  try {
+    await makeCall(reportsCtrl21.getScheduledCardsByDateRange, {
+      query: { fromDate: "2026-01-01", toDate: "2027-06-01", pS: "P" },
+    });
+  } catch (err) {
+    tooLongErr = err;
+  }
+  assert.ok(tooLongErr);
+  assert.strictEqual(tooLongErr.statusCode, 400);
+
+  // Frontend scheduleRangeExport.js pure Excel spec + preset check
+  const vm = require("vm");
+  const exportHelperPath = path.join(__dirname, "../../frontend/src/components/scheduleRangeExport.js");
+  const exportHelperSrc = fs
+    .readFileSync(exportHelperPath, "utf8")
+    .replace(/import\s+ExcelJS\s+from\s+["']exceljs["'];?\r?\n/, "const ExcelJS = { Workbook: function () {} };\n")
+    .replace(/export\s+const\s+/g, "const ") +
+    "\nmodule.exports = { formatYMDDisplay, formatDateInputYMD, addDaysToYMD, getSchedulePresetRange, getScheduleFilterLabels, buildScheduledRangeSheetSpec, buildScheduledRangeWorkbook };";
+  const exportMod = { exports: {} };
+  vm.runInNewContext(exportHelperSrc, { module: exportMod, exports: exportMod.exports, Date, Set, Array, String, Math, Object });
+  const schedExport = exportMod.exports;
+
+  const preset7 = schedExport.getSchedulePresetRange("NEXT_7_DAYS", new Date(2026, 11, 17));
+  assert.strictEqual(preset7.fromDate, "2026-12-17");
+  assert.strictEqual(preset7.toDate, "2026-12-23");
+
+  const nextMonth = schedExport.getSchedulePresetRange("NEXT_MONTH", new Date(2026, 11, 17));
+  assert.strictEqual(nextMonth.fromDate, "2027-01-01");
+  assert.strictEqual(nextMonth.toDate, "2027-01-31");
+
+  const sheetSpec = schedExport.buildScheduledRangeSheetSpec({
+    scheduleData: rangeAll,
+    plantLabel: "TNGA_TBM",
+    departmentLabel: "Maint Dept",
+    lineLabel: "Assembly-BS",
+  });
+  assert.strictEqual(sheetSpec.headers.length, 22);
+  assert.strictEqual(sheetSpec.headers[1], "Scheduled Date");
+  assert.strictEqual(sheetSpec.headers[3], "Status");
+  assert.strictEqual(sheetSpec.headers[4], "Holiday");
+  assert.strictEqual(sheetSpec.rows.length, rangeAll.items.length);
+  assert.strictEqual(sheetSpec.fileName, "TNGA_TBM_Day_By_Day_Schedule_2026-12-01_to_2026-12-19.xlsx");
+
+  class MockWorkbook {
+    addWorksheet() {
+      const cells = new Map();
+      const rowsList = [];
+      const makeCell = () => ({ value: null, fill: null, font: null, alignment: null, border: null });
+      return {
+        mergeCells() {},
+        getCell(r, c) {
+          const k = `${r},${c}`;
+          if (!cells.has(k)) cells.set(k, makeCell());
+          return cells.get(k);
+        },
+        getRow() {
+          const rowCells = [];
+          return {
+            height: 0,
+            set values(arr) {
+              arr.forEach((v, idx) => {
+                const c = makeCell();
+                c.value = v;
+                rowCells[idx] = c;
+              });
+            },
+            eachCell(fn) {
+              rowCells.forEach((c, idx) => fn(c, idx + 1));
+            },
+          };
+        },
+        addRow(arr) {
+          const rowCells = arr.map((v) => {
+            const c = makeCell();
+            c.value = v;
+            return c;
+          });
+          rowsList.push(rowCells);
+          return {
+            eachCell(fn) {
+              rowCells.forEach((c, idx) => fn(c, idx + 1));
+            },
+          };
+        },
+        getColumn() {
+          return { width: 10 };
+        },
+        _rows: rowsList,
+      };
+    }
+  }
+  const builtWb = await schedExport.buildScheduledRangeWorkbook(
+    {
+      scheduleData: rangeAll,
+      plantLabel: "FACILITY_TBM",
+      departmentLabel: "Inhouse",
+      lineLabel: "All",
+      isFacility: true,
+    },
+    MockWorkbook
+  );
+  assert.strictEqual(builtWb.fileName, "FACILITY_TBM_Day_By_Day_Schedule_2026-12-01_to_2026-12-19.xlsx");
+
+  // 22. Judgement History full-DB search (old records beyond limit=500, cardNo, DD/MM/YYYY, user.name fallback)
+  const histSearchItems = [
+    {
+      _id: "hci_recent",
+      line: "Assembly-BS",
+      processNo: "OP10",
+      workDetail: "Routine check",
+      cardNo: "CARD-NEW-1",
+      pS: "P",
+      rS: "R",
+      group: "A",
+      isDeleted: false,
+    },
+    {
+      _id: "hci_old_plc",
+      line: "Assembly-BS",
+      processNo: "Block/piston collation control panel",
+      workDetail: "PLC & HMI Backup.",
+      cardNo: "CARD-OLD-77",
+      pS: "P",
+      rS: "R",
+      group: "C",
+      isDeleted: false,
+    },
+  ];
+
+  // Create 520 recent docs + 1 old doc (#521) from 2026-03-07 ("2026-3-7" unpadded, checkedBy fallback from user.name)
+  const histSearchDocs = Array.from({ length: 520 }, (_, i) => ({
+    _id: `hds_new_${i}`,
+    checkItem: "hci_recent",
+    entryFor: "2026-12-15",
+    checkedAt: new Date(Date.UTC(2026, 11, 15, 10, 0, 0) - i * 1000),
+    result: "OK",
+    value: "10",
+    remarks: "Routine OK",
+    checkedBy: "Inspector",
+    tl: false,
+    gl: false,
+    am: false,
+  }));
+  histSearchDocs.push({
+    _id: "hds_old_plc",
+    checkItem: "hci_old_plc",
+    entryFor: "2026-3-7",
+    checkedAt: new Date("2026-03-07T04:00:00.000Z"),
+    result: "NG",
+    value: "82C",
+    remarks: "Temp high on panel",
+    checkedBy: "",
+    user: { _id: "u_old", name: "Ramesh Gowda" },
+    tl: true,
+    gl: false,
+    am: false,
+  });
+
+  const makeHistFindMock22 = (docsArr) => ({
+    find(filter = {}) {
+      let rows = [...docsArr];
+      let skipN = 0;
+      let limitN = null;
+      const chain = {
+        select() {
+          return chain;
+        },
+        populate() {
+          return chain;
+        },
+        sort() {
+          rows.sort((a, b) => new Date(b.checkedAt) - new Date(a.checkedAt));
+          return chain;
+        },
+        skip(n) {
+          skipN = n;
+          return chain;
+        },
+        limit(n) {
+          limitN = n;
+          return chain;
+        },
+        lean: async () => (limitN !== null ? rows.slice(skipN, skipN + limitN) : rows),
+      };
+      return chain;
+    },
+    async countDocuments() {
+      return docsArr.length;
+    },
+  });
+
+  const MockHistCheck22 = {
+    find() {
+      const chain = {
+        select: () => ({ lean: async () => histSearchItems }),
+      };
+      return chain;
+    },
+    findOne: async ({ _id }) => histSearchItems.find((x) => x._id === _id) || null,
+  };
+  const MockHistDs22 = makeHistFindMock22(histSearchDocs);
+
+  const origLoad22 = Module._load;
+  delete require.cache[require.resolve("../controller/dailyStatusController")];
+  let dailyCtrl22;
+  Module._load = function (request) {
+    if (request.includes("dailyStatusModel")) return MockHistDs22;
+    if (request.includes("chekItemModel")) return MockHistCheck22;
+    if (request.includes("pendingTaskModel") || request.includes("dailyGraphModel") || request.includes("dailyStatusVerificationModel") || request.includes("abnormalityModel") || request.includes("cardRaisedModel")) {
+      return { find: async () => [], findOne: async () => null };
+    }
+    if (request.includes("getObjectType")) return { ObjectId: MockObjectId20 };
+    if (request === "mongoose") return { Types: { ObjectId: MockObjectId20 } };
+    if (request.includes("catchAsyncError")) return (fn) => fn;
+    if (request.includes("errorHandling")) {
+      return class ErrorHandler extends Error {
+        constructor(msg, code) {
+          super(msg);
+          this.statusCode = code;
+        }
+      };
+    }
+    return origLoad22.apply(this, arguments);
+  };
+  try {
+    dailyCtrl22 = require("../controller/dailyStatusController");
+  } finally {
+    Module._load = origLoad22;
+  }
+
+  // Without search, page=1 limit=500 skips old #521
+  const page1NoSearch = await makeCall(dailyCtrl22.getDailyStatusByCheckItem, {
+    query: { byData: "yes", pS: "P", limit: "500", page: "1" },
+  });
+  assert.strictEqual(page1NoSearch.body.total, 521);
+  assert.strictEqual(page1NoSearch.body.dailyStatusAll.length, 500);
+  assert.strictEqual(
+    page1NoSearch.body.dailyStatusAll.some((d) => d._id === "hds_old_plc"),
+    false
+  );
+
+  // Server search finds old record #521 by workDetail, cardNo, DD/MM/YYYY, and user.name fallback
+  for (const q of [
+    "  PLC & HMI Backup.  ",
+    "CARD-OLD-77",
+    "07/03/2026",
+    "ramesh gowda 07/03/2026",
+  ]) {
+    const foundOldRes = await makeCall(dailyCtrl22.getDailyStatusByCheckItem, {
+      query: { byData: "yes", pS: "P", limit: "500", page: "1", search: q },
+    });
+    assert.strictEqual(foundOldRes.body.total, 1, `Search "${q}" must find old log beyond 500`);
+    assert.strictEqual(foundOldRes.body.dailyStatusAll[0]._id, "hds_old_plc");
+    assert.strictEqual(foundOldRes.body.dailyStatusAll[0].checkedBy, "Ramesh Gowda");
+  }
+
+  // exportCompletedTasksCsv shares exact cardNo / alternate date search matching
+  const runStream22 = (fn, query) =>
+    new Promise((resolve, reject) => {
+      const req = new EventEmitter();
+      req.query = query;
+      let output = "";
+      const res = {
+        setHeader() {},
+        write(c) {
+          output += c;
+          return true;
+        },
+        end() {
+          resolve(output);
+        },
+      };
+      fn(req, res, (err) => (err ? reject(err) : null));
+    });
+
+  const csvCardOut = await runStream22(dailyCtrl22.exportCompletedTasksCsv, {
+    byData: "yes",
+    pS: "P",
+    search: "CARD-OLD-77",
+  });
+  const csvCardLines = csvCardOut.replace(/^\uFEFF/, "").trim().split(/\r\n/);
+  assert.strictEqual(csvCardLines.length, 2, "CSV export search by cardNo must match header + 1 old row");
+  assert.ok(csvCardLines[1].includes("PLC & HMI Backup."));
+  assert.ok(csvCardLines[1].includes("Ramesh Gowda"));
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 

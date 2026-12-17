@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Modal from "react-bootstrap/Modal";
 import { Button } from "react-bootstrap";
 import { useSearchParams } from "react-router-dom";
@@ -17,7 +17,7 @@ function Search_Modal({ showModal, setShowModal, workDetail, itemId }) {
     setShowModal(false);
   };
   const dispatch = useDispatch()
-  const {pS} = useSelector(state=>state.filters)
+  const { pS, processNo: currentProcessNo, cardNo: currentCardNo } = useSelector((state) => state.filters);
   const [selectedFile, setSelectedFile] = useState("");
   const [image, setImage] = useState("");
   const selectedFileHandler = (e) => {
@@ -37,8 +37,15 @@ function Search_Modal({ showModal, setShowModal, workDetail, itemId }) {
   // const [abnormality, setAbnormality] = useState("");
   // const [countermeasure, setCountermeasure] = useState("");
   // const [target, setTarget] = useState("");
-  const [op, setOP] = useState("");
-  const [cardNo, setCardNo] = useState("");
+  const [op, setOP] = useState(currentProcessNo || "");
+  const [cardNo, setCardNo] = useState(currentCardNo || "");
+
+  useEffect(() => {
+    if (showModal) {
+      setOP(currentProcessNo || "");
+      setCardNo(currentCardNo || "");
+    }
+  }, [showModal, currentProcessNo, currentCardNo]);
   // const [spare, setSpare] = useState("");
   // const [status, setStatus] = useState("pending");
   // const [remarks, setRemarks] = useState();
@@ -77,12 +84,10 @@ function Search_Modal({ showModal, setShowModal, workDetail, itemId }) {
   // };
   const formHandler = (e) => {
     e.preventDefault();
-    // dispatch(filterProcessNo(op));
-    // dispatch(filterCardNo(cardNo));
-    if (op.trim()) dispatch(filterProcessNo(op.trim()));
-    if (cardNo.trim()) dispatch(filterCardNo(cardNo.trim()));
+    dispatch(filterProcessNo(op.trim()));
+    dispatch(filterCardNo(cardNo.trim()));
 
-    setShowModal(false)
+    setShowModal(false);
     // axios
     //   .post(
     //     `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/abnormality/create`,
@@ -240,7 +245,9 @@ function Search_Modal({ showModal, setShowModal, workDetail, itemId }) {
         </div>
       </Modal.Body>
       <Modal.Footer>
-        {/* <Button variant="primary" type="submit" onClick={formHandler}> */}
+        <Button variant="outline-secondary" type="button" onClick={handleClose}>
+          Cancel
+        </Button>
         <Button variant="primary" type="button" onClick={formHandler}>
           Search
         </Button>
