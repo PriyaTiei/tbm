@@ -1806,6 +1806,200 @@ async function runTests() {
   assert.ok(badRoleErr);
   assert.strictEqual(badRoleErr.statusCode, 400);
 
+  // 20. dailyStatusController handles padded vs unpadded entryFor strings uniformly (e.g. "2026-12-7" vs "2026-12-07")
+  const checkItem20 = {
+    _id: "ci_engraving_1",
+    line: "Assembly-BS",
+    processNo: "E/G NO.&Type Engraving",
+    pS: "P",
+    rS: "133",
+    async save() {
+      return this;
+    },
+  };
+  const ds20Records = [
+    {
+      _id: "ds20_1",
+      checkItem: checkItem20,
+      user: { _id: "u1", name: "Operator 1" },
+      result: "OK",
+      value: "42",
+      remarks: "Measured fine",
+      entryFor: "2026-12-7",
+      pS: "P",
+      rS: "133",
+      toObject() {
+        return { ...this };
+      },
+      async save() {
+        return this;
+      },
+    },
+  ];
+
+  function MockObjectId20(v) {
+    if (!(this instanceof MockObjectId20)) return String(v || "oid_20");
+    this._v = String(v || "oid_20");
+  }
+  MockObjectId20.prototype.toString = function () {
+    return this._v;
+  };
+
+  const matchesEntryForFilter = (docEntryFor, filterVal) => {
+    if (filterVal === undefined) return true;
+    if (filterVal && Array.isArray(filterVal.$in)) {
+      return filterVal.$in.includes(docEntryFor);
+    }
+    return String(docEntryFor) === String(filterVal);
+  };
+
+  const makeQueryChain20 = (rows) => {
+    const chain = {
+      populate() {
+        return chain;
+      },
+      sort() {
+        return chain;
+      },
+      select() {
+        return chain;
+      },
+      lean: async () => rows,
+      then(resolve, reject) {
+        return Promise.resolve(rows).then(resolve, reject);
+      },
+    };
+    return chain;
+  };
+
+  const MockDailyStatus20 = function (doc) {
+    return {
+      ...doc,
+      async save() {
+        ds20Records.push(this);
+        return this;
+      },
+    };
+  };
+  MockDailyStatus20.findOne = async (q = {}) =>
+    ds20Records.find((d) => {
+      const ciId = String(d.checkItem?._id || d.checkItem);
+      if (q.checkItem && String(q.checkItem) !== ciId) return false;
+      if (!matchesEntryForFilter(d.entryFor, q.entryFor)) return false;
+      return true;
+    }) || null;
+  MockDailyStatus20.find = (q = {}) => {
+    const matched = ds20Records.filter((d) => {
+      if (q.pS && d.pS !== q.pS) return false;
+      if (!matchesEntryForFilter(d.entryFor, q.entryFor)) return false;
+      return true;
+    });
+    return makeQueryChain20(matched);
+  };
+  MockDailyStatus20.create = async (doc) => {
+    const created = {
+      _id: `ds20_${ds20Records.length + 1}`,
+      ...doc,
+      async save() {
+        return this;
+      },
+    };
+    ds20Records.push(created);
+    return created;
+  };
+
+  const MockHeadModel20 = {
+    findById: async (id) => (String(id) === String(checkItem20._id) ? checkItem20 : null),
+    findOne: async (q = {}) => (q._id && String(q._id) === String(checkItem20._id) ? checkItem20 : null),
+    find: () => makeQueryChain20([checkItem20]),
+  };
+
+  const origLoad20 = Module._load;
+  delete require.cache[require.resolve("../controller/dailyStatusController")];
+  let dailyCtrl20;
+  Module._load = function (request, parent, isMain) {
+    if (request.includes("dailyStatusModel")) return MockDailyStatus20;
+    if (request.includes("chekItemModel") || request.includes("headCheckListModel")) return MockHeadModel20;
+    if (request.includes("dailyGraphModel")) return { findOne: async () => null };
+    if (request.includes("pendingTaskModel")) {
+      return {
+        deleteMany: async () => ({ deletedCount: 0 }),
+        find: () => makeQueryChain20([]),
+        findOne: async () => null,
+      };
+    }
+    if (request.includes("dailyStatusVerificationModel")) {
+      return { deleteMany: async () => ({}), create: async () => ({}) };
+    }
+    if (request.includes("abnormalityModel")) {
+      return { findOne: async () => null, find: () => makeQueryChain20([]) };
+    }
+    if (request.includes("cardRaisedModel")) {
+      return { find: () => makeQueryChain20([]) };
+    }
+    if (request.includes("getObjectType")) return { ObjectId: MockObjectId20 };
+    if (request === "mongoose") return { Types: { ObjectId: MockObjectId20 } };
+    if (request.includes("catchAsyncError")) return (fn) => fn;
+    if (request.includes("errorHandling") || request.includes("errorHandler")) {
+      return class ErrorHandler extends Error {
+        constructor(msg, code) {
+          super(msg);
+          this.statusCode = code;
+        }
+      };
+    }
+    return origLoad20.apply(this, arguments);
+  };
+  try {
+    dailyCtrl20 = require("../controller/dailyStatusController");
+  } finally {
+    Module._load = origLoad20;
+  }
+
+  for (const variant of ["2026-12-07", "2026-12-7", "07-12-2026"]) {
+    const foundRes = await makeCall(dailyCtrl20.getDailyStatus, {
+      params: { idCheckItem: "ci_engraving_1", entryFor: variant },
+    });
+    assert.strictEqual(foundRes.body.success, true);
+    assert.strictEqual(
+      foundRes.body.dailyStatus.result,
+      "OK",
+      `getDailyStatus with entryFor=${variant} must find stored "2026-12-7" OK status instead of returning decisionPending`
+    );
+  }
+
+  const allPaddedRes = await makeCall(dailyCtrl20.getDailyStatusAll, {
+    query: { pS: "P", entryFor: "2026-12-07" },
+  });
+  assert.strictEqual(allPaddedRes.body.success, true);
+  assert.strictEqual(allPaddedRes.body.totalDailyStatus, 1);
+  const bsLineEntry = allPaddedRes.body.sortedDailyStatus.find((d) => d.line === "Assembly-BS");
+  assert.ok(bsLineEntry, "getDailyStatusAll should include Assembly-BS line");
+  const engravingProc = bsLineEntry.processes.find((p) => p.processNo === "E/G NO.&Type Engraving");
+  assert.strictEqual(
+    engravingProc.result.OK,
+    1,
+    "getDailyStatusAll with padded entryFor=2026-12-07 must match stored unpadded 2026-12-7"
+  );
+
+  const upsertRes = await makeCall(dailyCtrl20.createDailyStatus, {
+    body: {
+      cItemId: "ci_engraving_1",
+      checkItem: "ci_engraving_1",
+      result: "NG",
+      value: "99",
+      user: "u1",
+      entryFor: "2026-12-07",
+      pS: "P",
+      rS: "133",
+      remarks: "Updated via padded date",
+    },
+  });
+  assert.strictEqual(upsertRes.body.success, true);
+  assert.strictEqual(ds20Records.length, 1, "createDailyStatus with padded date must update existing unpadded doc");
+  assert.strictEqual(ds20Records[0].result, "NG");
+  assert.strictEqual(ds20Records[0].remarks, "Updated via padded date");
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 
