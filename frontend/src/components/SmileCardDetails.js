@@ -51,6 +51,12 @@ function SmileCardDetails({ list, image, setImage, setRecordAbnormalityShowModal
   const [remarks, setRemarks] = useState(judgementRemarks);
   const [mspecs, setMspecs] = useState([])
 
+  useEffect(() => {
+    setOkNg(dailyStatus);
+    setValueM(value);
+    setRemarks(judgementRemarks);
+  }, [_id, dailyStatus, value, judgementRemarks]);
+
   const plantNameUpper = (process.env.REACT_APP_PLANT || "").toUpperCase();
   const isUtility = plantNameUpper.includes("UTIL");
   const isFacility = plantNameUpper.includes("FACIL");
