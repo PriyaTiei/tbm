@@ -41,6 +41,13 @@ const buildEntryForVariants = (ymd) => {
   ];
 };
 
+const buildEntryForQuery = (rawEntryFor) => {
+  const ymd = normalizeYMD(rawEntryFor);
+  if (!ymd) return rawEntryFor;
+  const variants = buildEntryForVariants(ymd);
+  return variants.length > 0 ? { $in: variants } : rawEntryFor;
+};
+
 /**
  * Remove only the completed entryFor date from a PendingTask document,
  * deleting the document only when no pending entryDates remain.
@@ -85,7 +92,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
 
   var dailystatusAvailable = await DailyStatusModel.findOne({
     checkItem: cItemId,
-    entryFor,
+    entryFor: buildEntryForQuery(entryFor),
   });
   console.log(checkItem);
   console.log(entryFor);
@@ -238,7 +245,7 @@ exports.deleteDailyStatus = catchAsyncError(async (req, res, next) => {
 
   const dailyStatus = await DailyStatusModel.findOne({
     checkItem: checkItem,
-    entryFor: entryFor,
+    entryFor: buildEntryForQuery(entryFor),
   });
 
   if (!dailyStatus) {
@@ -282,7 +289,7 @@ exports.getDailyStatus = catchAsyncError(async (req, res, next) => {
 
   let dailyStatus = await DailyStatusModel.findOne({
     checkItem: idCheckItem,
-    entryFor,
+    entryFor: buildEntryForQuery(entryFor),
   });
   if (!dailyStatus) {
     // return next(new ErrorHandler("No such daily status check ", 404));
@@ -367,6 +374,9 @@ const sortData = (data) => {
 
 exports.getDailyStatusAll = catchAsyncError(async (req, res, next) => {
   req.query = { ...req.query };
+  if (req.query.entryFor) {
+    req.query.entryFor = buildEntryForQuery(req.query.entryFor);
+  }
 
   const dailyStatusAll = await DailyStatusModel.find(req.query)
     .populate("checkItem", "line method processNo pS")

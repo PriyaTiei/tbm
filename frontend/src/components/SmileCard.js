@@ -1,4 +1,4 @@
-import React, { useEffect, useState, Fragment, useReducer } from "react";
+import React, { useEffect, useState, Fragment, useRef } from "react";
 // import FlowSmileCard from "./FlowSmileCard";
 import { useDispatch, useSelector } from "react-redux";
 import { getCheckItem } from "../redux/checkItem/checkItemsActions";
@@ -23,12 +23,29 @@ function SmileCard() {
   const [mspecs, setMspecs] = useState([])
 
   // get query string from link
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const [showModal, setShowModal] = useState(false);
   const [showJudgementHistoryModel, setShowJudgementHistoryModel] = useState(false);
 
   const filters = useSelector((state) => state.filters);
+  const filterDateYMD =
+    filters.y && filters.m && filters.dt
+      ? `${filters.y}-${String(filters.m).padStart(2, "0")}-${String(filters.dt).padStart(2, "0")}`
+      : "";
+  const prevFilterDateRef = useRef(filterDateYMD);
+
+  // Sync URL ?date= param when the user changes the header DatePicker while on /checkList
+  useEffect(() => {
+    if (filterDateYMD && filterDateYMD !== prevFilterDateRef.current) {
+      const updated = new URLSearchParams(searchParams);
+      if (updated.get("date") !== filterDateYMD) {
+        updated.set("date", filterDateYMD);
+        setSearchParams(updated, { replace: true });
+      }
+    }
+    prevFilterDateRef.current = filterDateYMD;
+  }, [filterDateYMD, searchParams, setSearchParams]);
 
   // If processNo was cut off by an unencoded '#' into location.hash, or unencoded '&' in location.search, recover it:
   let processNoParam = searchParams.get("processNo");
@@ -395,7 +412,7 @@ function SmileCard() {
               ) : (
                 <div >
                   <SmileCardDetails
-                    key={list._id}
+                    key={`${list._id}_${entryForQueryStr}`}
                     list={list}
                     image={image}
                     setImage={setImage}
