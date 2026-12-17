@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import axios from "axios";
 import { useSelector } from "react-redux";
@@ -67,9 +67,24 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [resultFilter, setResultFilter] = useState("ALL"); // ALL, OK, NG
   const [verificationFilter, setVerificationFilter] = useState("ALL"); // ALL, VERIFIED, UNVERIFIED
-  const [dateScope, setDateScope] = useState("ALL"); // ALL | SELECTED (global mode only)
+  const [dateScope, setDateScope] = useState(byData === "yes" ? "SELECTED" : "ALL"); // ALL | SELECTED (global mode only)
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const prevSelectedDateRef = useRef(selectedDateStr);
+
+  // When the header date filter changes in global mode, filter logs strictly to that selected date
+  useEffect(() => {
+    if (
+      byData === "yes" &&
+      selectedDateStr &&
+      selectedDateStr !== prevSelectedDateRef.current
+    ) {
+      setDateScope("SELECTED");
+      setFromDate("");
+      setToDate("");
+    }
+    prevSelectedDateRef.current = selectedDateStr;
+  }, [byData, selectedDateStr]);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -354,7 +369,20 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   // Reset to page 1 on filter changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, resultFilter, verificationFilter, pageSize]);
+  }, [
+    searchTerm,
+    resultFilter,
+    verificationFilter,
+    pageSize,
+    dateScope,
+    fromDate,
+    toDate,
+    selectedDateStr,
+    filters.pS,
+    effectiveLine,
+    filters.rS,
+    filters.group,
+  ]);
 
   // Paginated List
   const totalItems = filteredList.length;
@@ -472,7 +500,27 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                   : `${rawList.length} total`}
               </span>
             </h6>
-            <small className="text-muted">Inspection results, remarks, and verification status</small>
+            <small className="text-muted">
+              {byData === "yes" ? (
+                fromDate || toDate ? (
+                  <>
+                    Showing logs from <strong>{fromDate || "start"}</strong> to{" "}
+                    <strong>{toDate || "latest"}</strong>
+                  </>
+                ) : dateScope === "SELECTED" && selectedDateStr ? (
+                  <>
+                    Showing logs for <strong>{selectedDateStr}</strong> · Click{" "}
+                    <strong>All Dates</strong> to view all logs
+                  </>
+                ) : (
+                  <>
+                    Showing <strong>All Dates</strong> inspection logs
+                  </>
+                )
+              ) : (
+                "Inspection results, remarks, and verification status"
+              )}
+            </small>
           </div>
         </div>
 
@@ -618,38 +666,58 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
 
         {/* Date Scope Toggle on Global Judgement History */}
         {byData === "yes" && (
-          <div className="d-flex align-items-center gap-1 bg-white p-1 rounded-pill border shadow-sm">
+          <div className="d-flex align-items-center gap-1.5 bg-white p-1 rounded-pill border shadow-sm">
             <button
               type="button"
-              className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all ${
+              className="btn btn-sm rounded-pill px-3 py-1 fw-bold transition-all d-inline-flex align-items-center gap-1"
+              style={
                 dateScope === "ALL" && !fromDate && !toDate
-                  ? "btn-primary text-white shadow-sm"
-                  : "btn-light text-secondary border-0"
-              }`}
-              style={{ fontSize: "11px" }}
+                  ? {
+                      fontSize: "11px",
+                      background: "linear-gradient(135deg, #d97706 0%, #f59e0b 100%)",
+                      color: "#ffffff",
+                      border: "1px solid #d97706",
+                      boxShadow: "0 2px 6px rgba(217, 119, 6, 0.35)",
+                    }
+                  : {
+                      fontSize: "11px",
+                      backgroundColor: "#fef3c7",
+                      color: "#92400e",
+                      border: "1px solid #f59e0b",
+                      boxShadow: "0 1px 3px rgba(245, 158, 11, 0.25)",
+                    }
+              }
               onClick={() => {
                 setDateScope("ALL");
                 clearDateRange();
               }}
+              title="Show inspection logs across all dates (ignores header date filter)"
             >
-              All Dates
+              <i className="bi bi-calendar3"></i>
+              <span>All Dates</span>
             </button>
             {selectedDateStr && (
               <button
                 type="button"
-                className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all ${
+                className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all d-inline-flex align-items-center gap-1 ${
                   dateScope === "SELECTED" && !fromDate && !toDate
                     ? "btn-primary text-white shadow-sm"
-                    : "btn-light text-secondary border-0"
+                    : "text-primary border"
                 }`}
-                style={{ fontSize: "11px" }}
+                style={{
+                  fontSize: "11px",
+                  ...(dateScope === "SELECTED" && !fromDate && !toDate
+                    ? {}
+                    : { backgroundColor: "#eff6ff", borderColor: "#bfdbfe" }),
+                }}
                 onClick={() => {
                   clearDateRange();
                   setDateScope("SELECTED");
                 }}
                 title={`Filter logs strictly to ${selectedDateStr}`}
               >
-                Date: {selectedDateStr}
+                <i className="bi bi-calendar-check"></i>
+                <span>Date: {selectedDateStr}</span>
               </button>
             )}
           </div>
