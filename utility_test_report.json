@@ -1,0 +1,123 @@
+{
+  "runAt": "2026-11-03T20:39:39.740239",
+  "server": "http://10.82.126.73:5082",
+  "summary": {
+    "totalDates": 1,
+    "passed": 1,
+    "failed": 0
+  },
+  "dates": [
+    {
+      "date": "2026-11-08",
+      "day": "Sun",
+      "status": "PASS",
+      "expected": {
+        "total": 18,
+        "p": 18,
+        "s": 0
+      },
+      "actual": {
+        "total": 18,
+        "p": 18,
+        "s": 0
+      },
+      "http_codes": {
+        "p": 201,
+        "s": 200
+      },
+      "expected_p_items": [
+        {
+          "line": "Engine",
+          "processNo": "LT PANEL & BREAKERS",
+          "workDetail": "LT Panel Maintenance"
+        },
+        {
+          "line": "Engine",
+          "processNo": "LT PANEL & BREAKERS",
+          "workDetail": "LT Breaker Servicing & Testing"
+        },
+        {
+          "line": "Common",
+          "processNo": "UF BAG FILTERS CLEANING ACTIVITY",
+          "workDetail": "UF BAG FILTERS CLEANING ACTIVITY"
+        },
+        {
+          "line": "Common",
+          "processNo": "RO CATRIDGE FILTERS CLEANING ACTIVITY",
+          "workDetail": "RO CATRIDGE FILTERS CLEANING ACTIVITY"
+        },
+        {
+          "line": "Common",
+          "processNo": "AIR BLOWER SUCTION FILTER CLEANING",
+          "workDetail": "AIR BLOWER SUCTION FILTER CLEANING"
+        },
+        {
+          "line": "Common",
+          "processNo": "DOSING TANK CLEANING ACTIVITY",
+          "workDetail": "DOSING TANK CLEANING ACTIVITY"
+        },
+        {
+          "line": "Common",
+          "processNo": "RO MEMBRANE CHEMICAL CLEANING WORK",
+          "workDetail": "RO MEMBRANE CHEMICAL CLEANING WORK"
+        },
+        {
+          "line": "Common",
+          "processNo": "UF MEMBRANE CHEMICAL CLEANING WORK",
+          "workDetail": "UF MEMBRANE CHEMICAL CLEANING WORK"
+        },
+        {
+          "line": "Common",
+          "processNo": "AIR BLOWER SUCTION FILTER CHECKING & CLEANING",
+          "workDetail": "AIR BLOWER SUCTION FILTER CHECKING & CLEANING"
+        },
+        {
+          "line": "Common",
+          "processNo": "DOSING TANK CLEANING ACTIVITY",
+          "workDetail": "DOSING TANK CLEANING ACTIVITY"
+        },
+        {
+          "line": "GD",
+          "processNo": "RO CATRIDGE FILTERS CLEANING ACTIVITY",
+          "workDetail": "RO CATRIDGE FILTERS CLEANING ACTIVITY"
+        },
+        {
+          "line": "GD",
+          "processNo": "DOSING TANK CLEANING ACTIVITY",
+          "workDetail": "DOSING TANK CLEANING ACTIVITY"
+        },
+        {
+          "line": "Common",
+          "processNo": "RO CATRIDGE FILTERS CLEANING ACTIVITY",
+          "workDetail": "RO CATRIDGE FILTERS CLEANING ACTIVITY"
+        },
+        {
+          "line": "Common",
+          "processNo": "DOSING TANK CLEANING ACTIVITY",
+          "workDetail": "DOSING TANK CLEANING ACTIVITY"
+        },
+        {
+          "line": "QC",
+          "processNo": "RO CATRIDGE FILTERS CLEANING ACTIVITY",
+          "workDetail": "RO CATRIDGE FILTERS CLEANING ACTIVITY"
+        },
+        {
+          "line": "QC",
+          "processNo": "DOSING TANK CLEANING ACTIVITY",
+          "workDetail": "DOSING TANK CLEANING ACTIVITY"
+        },
+        {
+          "line": "QC",
+          "processNo": "RO CATRIDGE FILTERS REPLACEMENT ACTIVITY",
+          "workDetail": "RO CATRIDGE FILTERS REPLACEMENT ACTIVITY"
+        },
+        {
+          "line": "Common",
+          "processNo": "REGENERATION TANK CLEANING ACTIVITY",
+          "workDetail": "REGENERATION TANK CLEANING ACTIVITY"
+        }
+      ],
+      "expected_s_items": []
+    }
+  ]
+}
