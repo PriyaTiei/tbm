@@ -1551,6 +1551,261 @@ async function runTests() {
   assert.strictEqual(wideRangeOut.body.total, 651);
   assert.strictEqual(wideRangeOut.body.dailyStatusAll.length, 100);
 
+  // 19. AM Role & Sequential Verification Flow (TL -> GL -> AM)
+  const createdUsers = [];
+  const userModelId = require.resolve("../mongoSchema/userModel");
+  require.cache[userModelId] = {
+    id: userModelId,
+    filename: userModelId,
+    loaded: true,
+    exports: {
+      async create(doc) {
+        createdUsers.push(doc);
+        return doc;
+      },
+      findOne(query) {
+        return {
+          select() {
+            const match = createdUsers.find((u) =>
+              (query.$or || []).some((cond) =>
+                (cond.name && cond.name === u.name) ||
+                (cond.email && cond.email === u.email)
+              )
+            );
+            return match
+              ? {
+                  ...match,
+                  comparePassword: async (pw) => pw === match.password,
+                  getJsonWebToken: async () => "mock_jwt_token",
+                }
+              : null;
+          },
+        };
+      },
+    },
+  };
+  delete require.cache[require.resolve("../controller/userController")];
+  let userCtrl;
+  const origLoad12 = Module._load;
+  Module._load = function patchedLoad12(request) {
+    if (request === "jsonwebtoken") return { sign: () => "tok", verify: () => ({ id: "1" }) };
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad12.apply(this, arguments);
+  };
+  try {
+    userCtrl = require("../controller/userController");
+  } finally {
+    Module._load = origLoad12;
+  }
+
+  const amCreateRes = await makeCall(userCtrl.createUser, {
+    body: {
+      name: "Rajbabu m",
+      password: "secret",
+      confirmPassword: "secret",
+      role: "am",
+      email: "RAJBABU@tiei.toyota-industries.com",
+    },
+  });
+  assert.strictEqual(amCreateRes.statusCode, 201);
+  assert.strictEqual(createdUsers[0].role, "am");
+  assert.strictEqual(createdUsers[0].level, 40);
+  assert.strictEqual(createdUsers[0].email, "rajbabu@tiei.toyota-industries.com");
+
+  const emailLoginRes = await new Promise((resolve, reject) => {
+    const req = { body: { name: "RAJBABU@tiei.toyota-industries.com", password: "secret" } };
+    const res = {
+      status(code) {
+        return {
+          cookie() {
+            return {
+              json(body) {
+                resolve({ statusCode: code, body });
+              },
+            };
+          },
+          json(body) {
+            resolve({ statusCode: code, body });
+          },
+        };
+      },
+    };
+    userCtrl.login(req, res, (err) => (err ? reject(err) : null));
+  });
+  assert.strictEqual(emailLoginRes.statusCode, 200);
+  assert.strictEqual(emailLoginRes.body.user.role, "am");
+
+  // Stateful mock DB for sequential verification (TL -> GL -> AM)
+  const seqItems = [
+    { _id: "ci_seq", line: "UTILITY", processNo: "OP1", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: true, glVerify: true, amVerify: true },
+    { _id: "ci_am_only", line: "UTILITY", processNo: "OP2", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: false, glVerify: false, amVerify: true },
+    { _id: "ci_ng", line: "UTILITY", processNo: "OP3", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: false, glVerify: false, amVerify: false },
+  ];
+  const seqDailyStatuses = [
+    { _id: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
+    { _id: "ds_2", checkItem: "ci_am_only", entryFor: "2026-12-17", result: "OK", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
+    { _id: "ds_3", checkItem: "ci_ng", entryFor: "2026-12-17", result: "NG", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
+  ];
+  let seqVerifications = [
+    { _id: "dsv_1", dailyStatusItemId: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", tlVerify: true, glVerify: true, amVerify: true },
+    { _id: "dsv_2", dailyStatusItemId: "ds_2", checkItem: "ci_am_only", entryFor: "2026-12-17", result: "OK", pS: "P", tlVerify: false, glVerify: false, amVerify: true },
+    { _id: "dsv_3", dailyStatusItemId: "ds_3", checkItem: "ci_ng", entryFor: "2026-12-17", result: "NG", pS: "P", tlVerify: false, glVerify: false, amVerify: false },
+  ];
+
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = {
+    find() {
+      const chain = {
+        select: () => ({ lean: async () => seqItems }),
+        find: () => chain,
+        skip: () => chain,
+        limit: () => chain,
+        then: (resolve, reject) => Promise.resolve(seqItems).then(resolve, reject),
+      };
+      return chain;
+    },
+    aggregate: async () => seqItems,
+    findOne: async ({ _id }) => seqItems.find((c) => c._id === _id) || null,
+  };
+  require.cache[require.resolve("../mongoSchema/dailyStatusModel")].exports = {
+    async updateMany(query, update) {
+      const idSet = new Set((query._id?.$in || []).map(String));
+      seqDailyStatuses.forEach((ds) => {
+        if (idSet.has(String(ds._id))) Object.assign(ds, update.$set);
+      });
+      return { modifiedCount: idSet.size };
+    },
+    find(query) {
+      const idSet = new Set((query._id?.$in || []).map(String));
+      const matched = seqDailyStatuses.filter((ds) => idSet.has(String(ds._id)));
+      return {
+        select: () => ({ lean: async () => matched }),
+        then: (resolve, reject) => Promise.resolve(matched).then(resolve, reject),
+      };
+    },
+    async findOneAndUpdate(query, update) {
+      const ds = seqDailyStatuses.find((d) => String(d._id) === String(query._id));
+      if (!ds) return null;
+      Object.assign(ds, update.$set);
+      return ds;
+    },
+  };
+  const dsvModelId = require.resolve("../mongoSchema/dailyStatusVerificationModel");
+  require.cache[dsvModelId] = {
+    id: dsvModelId,
+    filename: dsvModelId,
+    loaded: true,
+    exports: {
+      find(query) {
+        const idSet = new Set((query._id?.$in || []).map(String));
+        const matched = seqVerifications
+          .filter((v) => idSet.has(String(v._id)))
+          .map((v) => ({
+            ...v,
+            checkItem: seqItems.find((c) => c._id === v.checkItem) || null,
+          }));
+        return {
+          populate: async () => matched,
+        };
+      },
+      async deleteMany(query) {
+        const idSet = new Set((query._id?.$in || []).map(String));
+        seqVerifications = seqVerifications.filter((v) => !idSet.has(String(v._id)));
+      },
+      async aggregate(pipeline) {
+        const pS = pipeline[0]?.$match?.pS;
+        return seqVerifications
+          .filter((v) => !pS || v.pS === pS)
+          .map((v) => ({
+            ...v,
+            item: seqItems.filter((c) => c._id === v.checkItem),
+            dailystatus: seqDailyStatuses.find((d) => d._id === v.dailyStatusItemId),
+          }));
+      },
+    },
+  };
+  const abModelId = require.resolve("../mongoSchema/abnormalityModel");
+  require.cache[abModelId] = {
+    id: abModelId,
+    filename: abModelId,
+    loaded: true,
+    exports: { find: async () => [] },
+  };
+  require.cache[require.resolve("../mongoSchema/cardRaisedModel")].exports = {
+    find: async () => [],
+  };
+
+  delete require.cache[require.resolve("../controller/dailyStatusController")];
+  delete require.cache[require.resolve("../controller/reportsController")];
+  let seqDailyCtrl;
+  let seqReportsCtrl;
+  const origLoad13 = Module._load;
+  Module._load = function patchedLoad13(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad13.apply(this, arguments);
+  };
+  try {
+    seqDailyCtrl = require("../controller/dailyStatusController");
+    seqReportsCtrl = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad13;
+  }
+
+  // Initial queue state: TL sees dsv_1 + dsv_3 (NG); GL sees nothing (waiting on TL); AM sees ONLY dsv_2 (amVerify-only)
+  let tlQ = await makeCall(seqReportsCtrl.tlVerifyItems, { query: { ps: "P" } });
+  let glQ = await makeCall(seqReportsCtrl.glVerifyItems, { query: { ps: "P" } });
+  let amQ = await makeCall(seqReportsCtrl.amVerifyItems, { query: { ps: "P" } });
+  assert.deepStrictEqual(tlQ.body.tlList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
+  assert.strictEqual(glQ.body.glList.length, 0);
+  assert.deepStrictEqual(amQ.body.amList.map((x) => x._id), ["dsv_2"]);
+
+  // AM approves dsv_2 (only AM was required -> deleted from queue immediately)
+  await makeCall(seqDailyCtrl.updateAmConfirm, { body: { ids: ["dsv_2"], user: "am_user" } });
+  assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_2").am, true);
+  assert.strictEqual(seqVerifications.some((v) => v._id === "dsv_2"), false);
+
+  // TL approves dsv_1 & dsv_3 -> stays in queue for GL, AM still cannot see until GL approves
+  await makeCall(seqDailyCtrl.updateTlConfirm, { body: { ids: ["dsv_1", "dsv_3"], user: "tl_user" } });
+  assert.strictEqual(seqVerifications.length, 2);
+  tlQ = await makeCall(seqReportsCtrl.tlVerifyItems, { query: { ps: "P" } });
+  glQ = await makeCall(seqReportsCtrl.glVerifyItems, { query: { ps: "P" } });
+  amQ = await makeCall(seqReportsCtrl.amVerifyItems, { query: { ps: "P" } });
+  assert.strictEqual(tlQ.body.tlList.length, 0);
+  assert.deepStrictEqual(glQ.body.glList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
+  assert.strictEqual(amQ.body.amList.length, 0);
+
+  // GL approves dsv_1 & dsv_3 -> stays in queue for AM, now AM sees both!
+  await makeCall(seqDailyCtrl.updateGlConfirm, { body: { ids: ["dsv_1", "dsv_3"], user: "gl_user" } });
+  assert.strictEqual(seqVerifications.length, 2);
+  glQ = await makeCall(seqReportsCtrl.glVerifyItems, { query: { ps: "P" } });
+  amQ = await makeCall(seqReportsCtrl.amVerifyItems, { query: { ps: "P" } });
+  assert.strictEqual(glQ.body.glList.length, 0);
+  assert.deepStrictEqual(amQ.body.amList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
+
+  // AM confirms dsv_1 & comments dsv_3 -> queue completely cleared!
+  await makeCall(seqDailyCtrl.updateAmConfirm, { body: { ids: ["dsv_1"], user: "am_user" } });
+  await makeCall(seqDailyCtrl.updateAmComment, { body: { ids: ["dsv_3"], user: "am_user", comment: "Verified NG" } });
+  assert.strictEqual(seqVerifications.length, 0);
+  assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_1").am, true);
+  assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_3").amComment, "Verified NG");
+
+  // changeVerified supports role=am and rejects unknown role
+  const toggleAmRes = await makeCall(seqDailyCtrl.changeVerified, {
+    query: { id: "ds_1", role: "am", status: "false" },
+  });
+  assert.strictEqual(toggleAmRes.statusCode, 201);
+  assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_1").am, false);
+
+  let badRoleErr = null;
+  try {
+    await makeCall(seqDailyCtrl.changeVerified, {
+      query: { id: "ds_1", role: "badRole", status: "true" },
+    });
+  } catch (err) {
+    badRoleErr = err;
+  }
+  assert.ok(badRoleErr);
+  assert.strictEqual(badRoleErr.statusCode, 400);
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 

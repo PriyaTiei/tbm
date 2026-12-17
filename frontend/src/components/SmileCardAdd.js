@@ -66,6 +66,7 @@ function SmileCardAdd() {
   const [workManpowerNew, setWorkManpowerNew] = useState("");
   const [tlVerify, setVerifTL] = useState(false);
   const [glVerify, setGlVerify] = useState(false);
+  const [amVerify, setAmVerify] = useState(false);
   const [workOnePointNew, setWorkOnePointNew] = useState("");
   const [workTimeNew, setWorkTimeNew] = useState("");
   const [yNew, setYNew] = useState([9999]);
@@ -286,6 +287,7 @@ function SmileCardAdd() {
       formData.append("workOnePoint", workOnePointNew);
       formData.append("tlVerify", tlVerify);
       formData.append("glVerify", glVerify);
+      formData.append("amVerify", amVerify);
       formData.append("categoryCtrl", categoryCtrlNew);
       formData.append("commonItem", commonItemNew);
       formData.append("entryDate", new Date(Date.now()));
@@ -743,7 +745,7 @@ function SmileCardAdd() {
                   <i className="bi bi-person-check-fill me-1"></i> Approval Settings
                 </h6>
                 <div className="row g-3">
-                  <div className="col-12 col-sm-6">
+                  <div className="col-12 col-sm-4">
                     <label className="tbm-label">TL Approval</label>
                     <select
                       className="form-select tbm-select"
@@ -754,12 +756,23 @@ function SmileCardAdd() {
                       <option value={true}>Required</option>
                     </select>
                   </div>
-                  <div className="col-12 col-sm-6">
+                  <div className="col-12 col-sm-4">
                     <label className="tbm-label">GL Approval</label>
                     <select
                       className="form-select tbm-select"
                       value={glVerify}
                       onChange={(e) => setGlVerify(e.target.value === "true" || e.target.value === true)}
+                    >
+                      <option value={false}>Not Required</option>
+                      <option value={true}>Required</option>
+                    </select>
+                  </div>
+                  <div className="col-12 col-sm-4">
+                    <label className="tbm-label">AM Approval</label>
+                    <select
+                      className="form-select tbm-select"
+                      value={amVerify}
+                      onChange={(e) => setAmVerify(e.target.value === "true" || e.target.value === true)}
                     >
                       <option value={false}>Not Required</option>
                       <option value={true}>Required</option>

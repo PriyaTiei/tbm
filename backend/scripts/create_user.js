@@ -17,7 +17,10 @@
  *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=tl_user --pass=tl123 --role=tl --level=20
  *
  *   # Add a Group Leader (Level 30):
- *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=gl_user --pass=gl123 --role=gl --level=30
+ *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=gl_user --pass=gl123 --role=gl --level=30 --email=gl@tiei.toyota-industries.com
+ *
+ *   # Add an Assistant Manager (Level 40):
+ *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=am_user --pass=am123 --role=am --level=40 --email=am@tiei.toyota-industries.com
  *
  *   # Add an Admin (Level 100):
  *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=new_admin --pass=admin123 --role=admin --level=100
@@ -45,6 +48,7 @@ const userName = getArg("name");
 const password = getArg("pass");
 const roleArg = (getArg("role") || "").toLowerCase();
 const levelArg = getArg("level");
+const emailArg = getArg("email");
 const isList = hasFlag("list");
 
 // Helper to deduce role & level
@@ -56,6 +60,8 @@ function resolveRoleAndLevel(roleInput, levelInput) {
     level = Number(levelInput);
   } else if (roleInput.includes("admin")) {
     level = 100;
+  } else if (roleInput === "am" || roleInput.includes("assistant") || roleInput.includes("manager")) {
+    level = 40;
   } else if (roleInput === "gl" || roleInput.includes("group")) {
     level = 30;
   } else if (roleInput === "tl" || roleInput.includes("team") || roleInput.includes("lead")) {
@@ -68,6 +74,8 @@ function resolveRoleAndLevel(roleInput, levelInput) {
     role = "admin";
   } else if (roleInput) {
     role = roleInput;
+  } else if (level >= 40) {
+    role = "am";
   } else if (level === 30) {
     role = "gl";
   } else if (level === 20) {
@@ -81,6 +89,7 @@ function resolveRoleAndLevel(roleInput, levelInput) {
 
 function getRoleTitle(level, role) {
   if (level >= 100 || role === "admin") return "Admin (Full Access)";
+  if (level >= 40 || role === "am") return "Assistant Manager (AM Verification)";
   if (level === 30 || role === "gl") return "Group Leader (GL Verification)";
   if (level === 20 || role === "tl") return "Team Leader (TL Verification & Add Cards)";
   if (level >= 10) return "Operator (Daily Inspection & Input)";
@@ -111,20 +120,20 @@ async function run() {
 
   // LIST USERS
   if (isList || (!userName && !password)) {
-    const users = await usersCollection.find({}, { projection: { name: 1, role: 1, level: 1, createdAt: 1 } }).toArray();
+    const users = await usersCollection.find({}, { projection: { name: 1, role: 1, level: 1, email: 1, createdAt: 1 } }).toArray();
     console.log(`📋 Total Registered Users in [${dbName}]: ${users.length}\n`);
     if (users.length === 0) {
       console.log("   (No users found)");
     } else {
-      console.log(`   ${"Username".padEnd(20)} | ${"Level".padEnd(6)} | ${"Role".padEnd(10)} | Description`);
-      console.log(`   ${"-".repeat(20)}-+--------+------------+-----------------------------------`);
+      console.log(`   ${"Username".padEnd(22)} | ${"Level".padEnd(6)} | ${"Role".padEnd(10)} | ${"Email".padEnd(36)} | Description`);
+      console.log(`   ${"-".repeat(22)}-+--------+------------+--------------------------------------+-----------------------------------`);
       users.forEach((u) => {
         const desc = getRoleTitle(u.level || 10, u.role || "user");
-        console.log(`   ${String(u.name).padEnd(20)} | ${String(u.level ?? 10).padEnd(6)} | ${String(u.role || "user").padEnd(10)} | ${desc}`);
+        console.log(`   ${String(u.name).padEnd(22)} | ${String(u.level ?? 10).padEnd(6)} | ${String(u.role || "user").padEnd(10)} | ${String(u.email || "-").padEnd(36)} | ${desc}`);
       });
     }
     console.log(`\n💡 To add a new user:`);
-    console.log(`   node backend/scripts/create_user.js --db=${dbName} --name=<username> --pass=<password> --level=<10|20|30|100>\n`);
+    console.log(`   node backend/scripts/create_user.js --db=${dbName} --name=<username> --pass=<password> --level=<10|20|30|40|100> [--email=<email>]\n`);
     await connection.close();
     process.exit(0);
   }
@@ -139,6 +148,7 @@ async function run() {
   const { role, level } = resolveRoleAndLevel(roleArg, levelArg);
   const hashedPassword = await bcryptjs.hash(password, 10);
   const existingUser = await usersCollection.findOne({ name: userName });
+  const normalizedEmail = emailArg ? String(emailArg).trim().toLowerCase() : null;
 
   if (existingUser) {
     console.log(`⚠️ User '${userName}' already exists. Updating password, role, and level...`);
@@ -149,6 +159,7 @@ async function run() {
           password: hashedPassword,
           role: role,
           level: level,
+          ...(normalizedEmail ? { email: normalizedEmail } : {}),
           updatedAt: new Date(),
         },
       }
@@ -160,6 +171,7 @@ async function run() {
       password: hashedPassword,
       role: role,
       level: level,
+      ...(normalizedEmail ? { email: normalizedEmail } : {}),
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -169,6 +181,7 @@ async function run() {
   console.log(`   - Username : ${userName}`);
   console.log(`   - Role     : ${role}`);
   console.log(`   - Level    : ${level} (${getRoleTitle(level, role)})`);
+  if (normalizedEmail) console.log(`   - Email    : ${normalizedEmail}`);
   console.log(`   - Database : ${dbName}\n`);
 
   await connection.close();

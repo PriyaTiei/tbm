@@ -1297,13 +1297,12 @@ const getPageNumber = async (query, checkitem) => {
   // return totalCount;
 };
 
-exports.tlVerifyItems = catchAsyncError(async (req, res, next) => {
-  const tlList = await DailyStatusVerificationModel.aggregate([
+// Shared verification queue fetcher enforcing TL -> GL -> AM approval order
+const fetchRoleVerifyItems = async (req, role) => {
+  const verifyField = `${role}Verify`;
+  const rawList = await DailyStatusVerificationModel.aggregate([
     {
       $match: { pS: req.query.ps },
-    },
-    {
-      $match: { $or: [{ tlVerify: true }, { result: "NG" }] },
     },
     {
       $lookup: {
@@ -1343,112 +1342,67 @@ exports.tlVerifyItems = catchAsyncError(async (req, res, next) => {
     },
   ]);
 
-  const tlListPromises = tlList.map(async (item) => {
-    if (!item.item || !item.item[0]) return;
-    console.log(
-      "allparameters",
-      item.checkItem,
-      item.item[0].processNo,
-      item.item[0].line,
-    );
-    const pageNo = await getPageNumber(
-      {
-        d: item.item[0].d[0],
-        w: item.item[0].w[0],
-        m: item.item[0].m[0],
-        y: item.item[0].y[0],
-        pS: item.item[0].pS,
-        line: item.item[0].line,
-        processNo: item.item[0].processNo,
-        page: "1",
-      },
-      item.item[0]._id,
-    );
-    console.log("tlList", item.item[0]._id);
+  const filteredList = rawList.filter((entry) => {
+    const ci = (entry.item && entry.item[0]) || {};
+    const ds = entry.dailystatus || {};
+    const isNg = String(entry.result || ds.result || "").trim().toUpperCase() === "NG";
 
-    item.pageNo = pageNo;
+    const tlRequired = Boolean(entry.tlVerify || ci.tlVerify || isNg);
+    const glRequired = Boolean(entry.glVerify || ci.glVerify || isNg);
+    const amRequired = Boolean(entry.amVerify || ci.amVerify || isNg);
+
+    const tlDone = Boolean(ds.tl || ds.tlBy || ds.tlAt);
+    const glDone = Boolean(ds.gl || ds.glBy || ds.glAt);
+    const amDone = Boolean(ds.am || ds.amBy || ds.amAt);
+
+    if (role === "tl") {
+      return tlRequired && !tlDone;
+    }
+    if (role === "gl") {
+      return glRequired && !glDone && (!tlRequired || tlDone);
+    }
+    if (role === "am") {
+      return amRequired && !amDone && (!tlRequired || tlDone) && (!glRequired || glDone);
+    }
+    return Boolean(entry[verifyField] || ci[verifyField] || isNg);
   });
 
-  await Promise.all(tlListPromises);
+  await Promise.all(
+    filteredList.map(async (item) => {
+      if (!item.item || !item.item[0]) return;
+      const pageNo = await getPageNumber(
+        {
+          d: item.item[0].d[0],
+          w: item.item[0].w[0],
+          m: item.item[0].m[0],
+          y: item.item[0].y[0],
+          pS: item.item[0].pS,
+          line: item.item[0].line,
+          processNo: item.item[0].processNo,
+          page: "1",
+        },
+        item.item[0]._id
+      );
+      item.pageNo = pageNo;
+    })
+  );
 
+  return filteredList;
+};
+
+exports.tlVerifyItems = catchAsyncError(async (req, res, next) => {
+  const tlList = await fetchRoleVerifyItems(req, "tl");
   return res.status(200).json({ success: true, tlList });
 });
 
 exports.glVerifyItems = catchAsyncError(async (req, res, next) => {
-  const ps = req.query.ps;
-  const glList = await DailyStatusVerificationModel.aggregate([
-    {
-      $match: { pS: req.query.ps },
-    },
-    {
-      $match: { $or: [{ glVerify: true }, { result: "NG" }] },
-    },
-    {
-      $lookup: {
-        from: "dailystatuses",
-        localField: "checkItem",
-        foreignField: "checkItem",
-        as: "dailystatus",
-      },
-    },
-    {
-      $lookup: {
-        from: "checkitems",
-        localField: "checkItem",
-        foreignField: "_id",
-        as: "item",
-      },
-    },
-    {
-      $unwind: {
-        path: "$dailystatus",
-      },
-    },
-    {
-      $match: {
-        $expr: {
-          $eq: ["$entryFor", "$dailystatus.entryFor"],
-        },
-      },
-    },
-    {
-      $addFields: {
-        entryForDate: { $dateFromString: { dateString: "$entryFor" } },
-      },
-    },
-    {
-      $sort: { entryForDate: -1 },
-    },
-  ]);
-
-  const glListPromises = glList.map(async (item) => {
-    if (!item.item || !item.item[0]) return;
-    console.log(
-      "allparameters",
-      item.checkItem,
-      item.item[0].processNo,
-      item.item[0].line,
-    );
-    const pageNo = await getPageNumber(
-      {
-        d: item.item[0].d[0],
-        w: item.item[0].w[0],
-        m: item.item[0].m[0],
-        y: item.item[0].y[0],
-        pS: item.item[0].pS,
-        line: item.item[0].line,
-        processNo: item.item[0].processNo,
-        page: "1",
-      },
-      item.item[0]._id,
-    );
-    console.log("glList", pageNo);
-
-    item.pageNo = pageNo;
-  });
-
-  await Promise.all(glListPromises);
+  const glList = await fetchRoleVerifyItems(req, "gl");
   return res.status(200).json({ success: true, glList });
+});
+
+exports.amVerifyItems = catchAsyncError(async (req, res, next) => {
+  const amList = await fetchRoleVerifyItems(req, "am");
+  return res.status(200).json({ success: true, amList });
 });
 
 exports.getVerifyItems = catchAsyncError(async (req, res, next) => {
@@ -1491,7 +1445,10 @@ exports.getVerifyItems = catchAsyncError(async (req, res, next) => {
   var dailyItemsWithGlTlVerify = dailyItems.filter((dItem) => {
     return (
       dItem.checkItem &&
-      (dItem.checkItem.glVerify == true || dItem.checkItem.tlVerify)
+      (dItem.checkItem.glVerify == true ||
+        dItem.checkItem.tlVerify == true ||
+        dItem.checkItem.amVerify == true ||
+        String(dItem.result || "").trim().toUpperCase() === "NG")
     );
   });
 

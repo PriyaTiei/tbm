@@ -99,12 +99,16 @@ export const getCheckItem = (queryStr, page, entryForQueryStr) => {
               m_spec: status.m_spec ?? item.m_spec ?? "-",
               tl: status.tl ?? item.tl ?? "-",
               gl: status.gl ?? item.gl ?? "-",
+              am: status.am ?? item.am ?? "-",
               tlBy: status.tlBy ?? item.tlBy ?? "-",
               glBy: status.glBy ?? item.glBy ?? "-",
+              amBy: status.amBy ?? item.amBy ?? "-",
               tlAt: status.tlAt ?? item.tlAt ?? "-",
               glAt: status.glAt ?? item.glAt ?? "-",
+              amAt: status.amAt ?? item.amAt ?? "-",
               tlComment: status.tlComment ?? item.tlComment ?? "-",
               glComment: status.glComment ?? item.glComment ?? "-",
+              amComment: status.amComment ?? item.amComment ?? "-",
             };
 
             console.log(`Merged item for ${item._id}:`, mergedItem);
@@ -121,12 +125,16 @@ export const getCheckItem = (queryStr, page, entryForQueryStr) => {
               m_spec: item.m_spec ?? "-",
               tl: item.tl ?? "-",
               gl: item.gl ?? "-",
+              am: item.am ?? "-",
               tlBy: item.tlBy ?? "-",
               glBy: item.glBy ?? "-",
+              amBy: item.amBy ?? "-",
               tlAt: item.tlAt ?? "-",
               glAt: item.glAt ?? "-",
+              amAt: item.amAt ?? "-",
               tlComment: item.tlComment ?? "-",
               glComment: item.glComment ?? "-",
+              amComment: item.amComment ?? "-",
             };
           }
         })

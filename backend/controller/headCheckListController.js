@@ -1322,6 +1322,7 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     m_spec,
     tlVerify,
     glVerify,
+    amVerify,
   } = req.body;
 
   const intD = parseScheduleIntArray(d);
@@ -1371,6 +1372,7 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     m_spec: jsonMSpec,
     tlVerify,
     glVerify,
+    ...(amVerify !== undefined ? { amVerify } : {}),
     updatedAt: new Date(),
   };
 
@@ -1619,7 +1621,8 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
     group,
     m_spec,
     glVerify,
-    tlVerify
+    tlVerify,
+    amVerify
   } = req.body;
 
   const intD = parseScheduleIntArray(d);
@@ -1667,6 +1670,7 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       m_spec: jsonMSpec,
       glVerify,
       tlVerify,
+      ...(amVerify !== undefined ? { amVerify } : {}),
     });
     return res.status(200).json({
       success: true,
