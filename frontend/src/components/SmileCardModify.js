@@ -111,7 +111,8 @@ function SmileCardDetails({ list, image, setImage }) {
     m_spec,
     group,
     tlVerify,
-    glVerify
+    glVerify,
+    amVerify
   } = list;
 
 
@@ -129,6 +130,7 @@ function SmileCardDetails({ list, image, setImage }) {
   const [groupNew, setGroupNew] = useState(group == null ? "" : group);
   const [tlVerifys, setVerifTL] = useState(tlVerify ? tlVerify : false);
   const [glVerifys, setVerifGL] = useState(glVerify ? glVerify : false);
+  const [amVerifys, setVerifAM] = useState(amVerify ? amVerify : false);
   const [categoryCtrlNew, setCategoryCtrlNew] = useState(
     categoryCtrl == null ? "" : categoryCtrl
   );
@@ -400,6 +402,7 @@ function SmileCardDetails({ list, image, setImage }) {
       formData.append("m_spec", JSON.stringify(labelUnitss));
       formData.append("tlVerify", tlVerifys);
       formData.append("glVerify", glVerifys);
+      formData.append("amVerify", amVerifys);
 
       axios
         .post(
@@ -900,6 +903,20 @@ function SmileCardDetails({ list, image, setImage }) {
             </div>
             <div className="secondCol">
               <select className="form-control" value={glVerifys} onChange={(e) => setVerifGL(e.target.value)}>
+                <option value={false}>Not Required</option>
+                <option value={true}>Required</option>
+              </select>
+            </div>
+          </div>
+        </li>
+        <li>
+          <div className="d-flex">
+            <div className="firstCol">
+              {" "}
+              AM Approval required
+            </div>
+            <div className="secondCol">
+              <select className="form-control" value={amVerifys} onChange={(e) => setVerifAM(e.target.value)}>
                 <option value={false}>Not Required</option>
                 <option value={true}>Required</option>
               </select>

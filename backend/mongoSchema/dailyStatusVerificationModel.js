@@ -51,6 +51,10 @@ const dailyStatusVerificationSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  am: {
+    type: Boolean,
+    default: false,
+  },
   tlBy: {
     type: mongoose.Schema.ObjectId,
     default: null,
@@ -58,6 +62,12 @@ const dailyStatusVerificationSchema = new mongoose.Schema({
     required: false,
   },
   glBy: {
+    type: mongoose.Schema.ObjectId,
+    default: null,
+    ref: "users",
+    required: false,
+  },
+  amBy: {
     type: mongoose.Schema.ObjectId,
     default: null,
     ref: "users",
@@ -73,11 +83,20 @@ const dailyStatusVerificationSchema = new mongoose.Schema({
     default: null,
     required: false
   },
+  amAt: {
+    type: Date,
+    default: null,
+    required: false
+  },
   tlComment: {
     type: String,
     default: null
   },
   glComment: {
+    type: String,
+    default: null
+  },
+  amComment: {
     type: String,
     default: null
   },
@@ -98,6 +117,10 @@ const dailyStatusVerificationSchema = new mongoose.Schema({
     default: false
   },
   tlVerify: { 
+    type: Boolean,
+    default: false
+  },
+  amVerify: {
     type: Boolean,
     default: false
   }

@@ -943,13 +943,13 @@ function Filters() {
                     transition: "all 0.2s ease",
                     cursor: "pointer",
                   }}
-                  title="TL/GL Verification"
+                  title="TL/GL/AM Verification"
                 >
                   <i
                     className={`bi bi-calendar-check ${isVerificationActive ? "text-white" : "text-success"
                       }`}
                   ></i>
-                  <span>TL/GL Verification</span>
+                  <span>Verification</span>
                   <span
                     style={{
                       background: "#ef4444",

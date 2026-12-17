@@ -101,7 +101,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
   if (normalizedResult === "OK" || normalizedResult === "NG") {
     if (cItem) {
       const abItem = await AbnormalityModel.findOne({ checkItem: dailystatusAvailable.checkItem });
-      if (cItem.tlVerify == true || cItem.glVerify == true || abItem) {
+      if (cItem.tlVerify == true || cItem.glVerify == true || cItem.amVerify == true || abItem) {
         await DailyStatusVerificationModel.deleteMany({ dailyStatusItemId: dailystatusAvailable._id });
         var obj = dailystatusAvailable.toObject();
         obj._id = new mongoose.Types.ObjectId();
@@ -109,6 +109,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
         obj.checkItem = cItem.id;
         obj.glVerify = cItem.glVerify;
         obj.tlVerify = cItem.tlVerify;
+        obj.amVerify = Boolean(cItem.amVerify);
         obj.m_spec = dailystatusAvailable.m_spec;
         console.log("===>> " + dailystatusAvailable._id);
         obj.dailyStatusItemId = dailystatusAvailable._id;
@@ -125,6 +126,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
     dailystatusAvailable.m_spec = m_spec;
     dailystatusAvailable.tlVerify = cItem.tlVerify;
     dailystatusAvailable.glVerify = cItem.glVerify;
+    dailystatusAvailable.amVerify = Boolean(cItem.amVerify);
     const dailyStatus = await dailystatusAvailable.save({
       validateBeforeSave: false,
     });
@@ -146,7 +148,8 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
       checkedBy,
       m_spec,
       tlVerify: cItem.tlVerify,
-      glVerify: cItem.glVerify
+      glVerify: cItem.glVerify,
+      amVerify: Boolean(cItem.amVerify)
     });
 
     const pendingTask =
@@ -523,9 +526,9 @@ async function prepareDailyStatusHistoryQuery(query = {}) {
   }
 
   if (verification === "VERIFIED") {
-    filter.$or = [{ tl: true }, { gl: true }];
+    filter.$or = [{ tl: true }, { gl: true }, { am: true }];
   } else if (verification === "UNVERIFIED") {
-    filter.$or = [{ tl: { $ne: true } }, { gl: { $ne: true } }];
+    filter.$or = [{ tl: { $ne: true } }, { gl: { $ne: true } }, { am: { $ne: true } }];
   }
 
   let fromYMD = normalizeYMD(fromDate);
@@ -691,6 +694,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
           "TL Comment",
           "GL Verified",
           "GL Comment",
+          "AM Verified",
+          "AM Comment",
         ]
       : [
           "S.No",
@@ -704,6 +709,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
           "TL Comment",
           "GL Verified",
           "GL Comment",
+          "AM Verified",
+          "AM Comment",
         ];
 
   res.write("\uFEFF" + toCsvRow(headers));
@@ -723,7 +730,7 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
   });
 
   const queryExec = DailyStatusModel.find(filter)
-    .select("checkItem entryFor checkedAt result value m_spec remarks checkedBy tl tlComment gl glComment")
+    .select("checkItem entryFor checkedAt result value m_spec remarks checkedBy tl tlComment gl glComment am amComment")
     .sort({ checkedAt: -1, _id: -1 })
     .lean();
 
@@ -760,6 +767,7 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
     const checkedTime = formatISTDateTime(doc.checkedAt);
     const tlLabel = doc.tl ? "Verified" : "Not Verified";
     const glLabel = doc.gl ? "Verified" : "Not Verified";
+    const amLabel = doc.am ? "Verified" : "Not Verified";
 
     const cells =
       byData === "yes"
@@ -779,6 +787,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
             doc.tlComment || "",
             glLabel,
             doc.glComment || "",
+            amLabel,
+            doc.amComment || "",
           ]
         : [
             rowIdx,
@@ -792,6 +802,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
             doc.tlComment || "",
             glLabel,
             doc.glComment || "",
+            amLabel,
+            doc.amComment || "",
           ];
 
     chunk += toCsvRow(cells);
@@ -932,12 +944,25 @@ function getDatesInRange(startDate, endDate) {
 }
 
 exports.changeVerified = catchAsyncError(async (req, res, next) => {
-  console.log(req.query);
-  const dailyStatus = await DailyStatusModel.findOneAndUpdate({
-    _id: ObjectId(req.query.id),
-  }, {
-    [req.query.role]: req.query.status == "false" ? false : true
-  });
+  const role = String(req.query.role || "").trim().toLowerCase();
+  if (!["tl", "gl", "am"].includes(role)) {
+    return next(new ErrorHandler("Valid verification role (tl, gl, am) is required", 400));
+  }
+
+  const isVerified = req.query.status == "false" ? false : true;
+  const updateFields = {
+    [role]: isVerified,
+    [`${role}At`]: isVerified ? new Date() : null,
+  };
+  if (!isVerified) {
+    updateFields[`${role}By`] = null;
+  }
+
+  const dailyStatus = await DailyStatusModel.findOneAndUpdate(
+    { _id: ObjectId(req.query.id) },
+    { $set: updateFields },
+    { new: true }
+  );
 
   if (!dailyStatus) {
     return res.status(201).json({
@@ -949,7 +974,7 @@ exports.changeVerified = catchAsyncError(async (req, res, next) => {
     success: true,
     dailyStatus: dailyStatus
   });
-})
+});
 
 exports.getGraphData = catchAsyncError(async (req, res, next) => {
   const { startDate, endDate, pS, line } = req.body;
@@ -1228,17 +1253,26 @@ exports.generateDailyGraph = async (req, res, next) => {
   }
 }
 
+const toSafeObjectId = (val) => {
+  if (!val) return null;
+  try {
+    return ObjectId(val);
+  } catch (e) {
+    return new ObjectId(val);
+  }
+};
+
 // Added By Prasad Munaga
 async function createCard(user, checkItem, dailyStatusId) {
   // console.log("createCard checkItem: " + checkItem);
-  const ciObjId = new ObjectId(checkItem)
+  const ciObjId = toSafeObjectId(checkItem);
   const cardList = await CardRaisedModel.find({ checkItem: ciObjId });
   if (cardList && cardList.length > 0) {
     return;
   }
 
   const abItem = await AbnormalityModel.find({ checkItem: ciObjId });
-  if ((abItem && abItem.length > 0) || dailystatusId) {
+  if (abItem && abItem.length > 0) {
     // console.log(abItem);
     const card = await CardRaisedModel.create({
       cardType: "White",
@@ -1250,103 +1284,104 @@ async function createCard(user, checkItem, dailyStatusId) {
       status: abItem[0].status,
       image: abItem[0].image,
       pS: abItem[0].pS,
-      dailyStatusId: new ObjectId(dailyStatusId)
+      dailyStatusId: toSafeObjectId(dailyStatusId)
     });
   } else {
     console.log("No abnormal record for check item " + checkItem);
   }
 }
 
-exports.updateGlComment = async (req, res, next) => {
-  const { ids, user, comment } = req.body;
+// Check whether all required verification stages (TL, GL, AM) for a queue item have completed
+const isVerificationComplete = (dsvItem, ds) => {
+  const isNg = String(dsvItem?.result || ds?.result || "").trim().toUpperCase() === "NG";
+  const needsTl = Boolean(dsvItem?.checkItem?.tlVerify || dsvItem?.tlVerify || isNg);
+  const needsGl = Boolean(dsvItem?.checkItem?.glVerify || dsvItem?.glVerify || isNg);
+  const needsAm = Boolean(dsvItem?.checkItem?.amVerify || dsvItem?.amVerify || isNg);
 
-  var dsvList = await DailyStatusVerificationModel.find({ _id: { $in: ids.map(id => id) } })
-    .populate("checkItem", "tlVerify glVerify")
-    .populate("dailyStatusItemId", "_id, glBy, tlBy");
+  const tlDone = Boolean(ds?.tl || ds?.tlBy || ds?.tlAt);
+  const glDone = Boolean(ds?.gl || ds?.glBy || ds?.glAt);
+  const amDone = Boolean(ds?.am || ds?.amBy || ds?.amAt);
 
-  var result = await DailyStatusModel.updateMany({ _id: { $in: dsvList.map(doc => doc.dailyStatusItemId._id) } },
-    { "$set": { "glAt": new Date(), "glBy": new ObjectId(user), "glComment": comment } });
+  return (!needsTl || tlDone) && (!needsGl || glDone) && (!needsAm || amDone);
+};
 
-  const delList = dsvList.filter((delItem) => {
-    return ((delItem.checkItem != null && delItem.checkItem.tlVerify == true && delItem.dailyStatusItemId.tlBy != null) || (delItem.checkItem.tlVerify == false));
-  });
+// Shared handler for TL / GL / AM verification approvals and comments
+const applyVerificationAction = async (req, res, { role, isConfirm }) => {
+  const { ids = [], user, comment } = req.body;
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return res.status(200).json({ success: true });
+  }
 
-  result = await DailyStatusVerificationModel.deleteMany({ _id: { $in: delList.map(doc => doc._id) } });
+  const dsvList = await DailyStatusVerificationModel.find({ _id: { $in: ids.map((id) => id) } })
+    .populate("checkItem", "tlVerify glVerify amVerify");
 
-  return res.status(200).json({ success: true });
-}
+  const statusIds = dsvList
+    .map((doc) => doc.dailyStatusItemId)
+    .filter(Boolean);
 
-exports.updateTlComment = async (req, res, next) => {
-  const { ids, user, comment } = req.body;
-
-  var dsvList = await DailyStatusVerificationModel.find({ _id: { $in: ids.map(id => id) } })
-    .populate("checkItem", "tlVerify glVerify")
-    .populate("dailyStatusItemId", "_id, glBy, tlBy");
-
-  var result = await DailyStatusModel.updateMany({ _id: { $in: dsvList.map(doc => doc.dailyStatusItemId._id) } },
-    { "$set": { "tlAt": new Date(), "tlBy": new ObjectId(user), "tlComment": comment } });
-
-  const delList = dsvList.filter((delItem) => {
-    return ((delItem.checkItem != null && delItem.checkItem.glVerify == true && delItem.dailyStatusItemId.glBy != null) || (delItem.checkItem.glVerify == false));
-  });
-
-  result = await DailyStatusVerificationModel.deleteMany({ _id: { $in: delList.map(doc => doc._id) } });
-
-  return res.status(200).json({ success: true });
-}
-
-exports.updateGlConfirm = async (req, res, next) => {
-  const { ids, user } = req.body;
-
-  var dsvList = await DailyStatusVerificationModel.find({ _id: { $in: ids.map(id => id) } })
-    .populate("checkItem", "tlVerify glVerify")
-    .populate("dailyStatusItemId", "_id, glBy, tlBy");
-
-  var result = await DailyStatusModel.updateMany({ _id: { $in: dsvList.map(doc => doc.dailyStatusItemId._id) } },
-    { "$set": { "glAt": new Date(), "glBy": new ObjectId(user) } });
-
-  const delList = dsvList.filter((delItem) => {
-    return ((delItem.checkItem != null && delItem.checkItem.tlVerify == true && delItem.dailyStatusItemId.tlBy != null) || (delItem.checkItem.tlVerify == false));
-  });
-
-  console.log(JSON.stringify(delList));
-  result = await DailyStatusVerificationModel.deleteMany({ _id: { $in: delList.map(doc => doc._id) } });
-
-  var dsNGList = await DailyStatusModel.find({ _id: { $in: dsvList.map(doc => doc.dailyStatusItemId._id) } });
-  dsNGList.forEach((item) => {
-    if (item.result == "NG") {
-      createCard(user, item.checkItem, item._id);
+  if (statusIds.length > 0) {
+    const updateSet = {
+      [role]: true,
+      [`${role}At`]: new Date(),
+      ...(user ? { [`${role}By`]: toSafeObjectId(user) } : {}),
+    };
+    if (comment !== undefined) {
+      updateSet[`${role}Comment`] = comment;
     }
+
+    await DailyStatusModel.updateMany(
+      { _id: { $in: statusIds } },
+      { $set: updateSet }
+    );
+  }
+
+  const updatedStatuses = statusIds.length > 0
+    ? await DailyStatusModel.find({ _id: { $in: statusIds } })
+        .select("_id result tl tlBy tlAt gl glBy glAt am amBy amAt")
+        .lean()
+    : [];
+  const statusById = new Map(updatedStatuses.map((doc) => [String(doc._id), doc]));
+
+  const delList = dsvList.filter((dsvItem) => {
+    const ds = statusById.get(String(dsvItem.dailyStatusItemId));
+    return isVerificationComplete(dsvItem, ds);
   });
+
+  if (delList.length > 0) {
+    await DailyStatusVerificationModel.deleteMany({
+      _id: { $in: delList.map((doc) => doc._id) },
+    });
+  }
+
+  if (isConfirm && statusIds.length > 0) {
+    const dsNGList = await DailyStatusModel.find({ _id: { $in: statusIds } });
+    await Promise.all(
+      dsNGList
+        .filter((item) => item.result == "NG")
+        .map((item) => createCard(user, item.checkItem, item._id))
+    );
+  }
 
   return res.status(200).json({ success: true });
-}
+};
 
-exports.updateTlConfirm = async (req, res, next) => {
-  const { ids, user } = req.body;
+exports.updateGlComment = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "gl", isConfirm: false });
 
-  var dsvList = await DailyStatusVerificationModel.find({ _id: { $in: ids.map(id => id) } })
-    .populate("checkItem", "tlVerify glVerify")
-    .populate("dailyStatusItemId", "_id, glBy, tlBy");
+exports.updateTlComment = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "tl", isConfirm: false });
 
-  var result = await DailyStatusModel.updateMany({ _id: { $in: dsvList.map(doc => doc.dailyStatusItemId._id) } },
-    { "$set": { "tlAt": new Date(), "tlBy": new ObjectId(user) } });
+exports.updateAmComment = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "am", isConfirm: false });
 
-  const delList = dsvList.filter((delItem) => {
-    return ((delItem.checkItem != null && delItem.checkItem.glVerify == true && delItem.dailyStatusItemId.glBy != null) || (delItem.checkItem.glVerify == false));
-  });
+exports.updateGlConfirm = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "gl", isConfirm: true });
 
-  result = await DailyStatusVerificationModel.deleteMany({ _id: { $in: delList.map(doc => doc._id) } });
+exports.updateTlConfirm = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "tl", isConfirm: true });
 
-  var dsNGList = await DailyStatusModel.find({ _id: { $in: dsvList.map(doc => doc.dailyStatusItemId._id) } });
-  dsNGList.forEach((item) => {
-    if (item.result == "NG") {
-      createCard(user, item.checkItem, item._id);
-    }
-  });
-
-  return res.status(200).json({ success: true });
-}
+exports.updateAmConfirm = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "am", isConfirm: true });
 
 //////////////////////////////////////////////////////////////////////
 

@@ -378,7 +378,8 @@ function SmileCard() {
             <Card.Body>
               <Card.Subtitle className="text-muted" style={{ fontSize: "16px", fontWeight: "500" }}>
                 {getStatusLabel(checkItem?.headCheckList, "tl")} <br />
-                {getStatusLabel(checkItem?.headCheckList, "gl")}
+                {getStatusLabel(checkItem?.headCheckList, "gl")} <br />
+                {getStatusLabel(checkItem?.headCheckList, "am")}
               </Card.Subtitle>
             </Card.Body>
           </Card>

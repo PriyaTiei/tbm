@@ -18,6 +18,41 @@ const Verification = ({ showModals, setShowModals }) => {
     const handleCloses = () => setShow(false);
     const auth = useSelector((state) => state.auth);
     const level = auth.user ? auth.user.level : 0;
+    const roleStr = String(auth.user?.role || "").trim().toLowerCase();
+    const effectiveRole =
+        roleStr === "am" || (level >= 40 && level < 100)
+            ? "am"
+            : roleStr === "gl" || (level >= 30 && level < 40)
+            ? "gl"
+            : roleStr === "tl" || (level >= 20 && level < 30)
+            ? "tl"
+            : "";
+
+    const VERIFIER_CONFIG = {
+        tl: {
+            label: "Team Leader (TL)",
+            listEndpoint: "reports/tlVerifyItems",
+            listKey: "tlList",
+            commentEndpoint: "dailyStatus/updateTlComment",
+            confirmEndpoint: "dailyStatus/updateTlConfirm",
+        },
+        gl: {
+            label: "Group Leader (GL)",
+            listEndpoint: "reports/glVerifyItems",
+            listKey: "glList",
+            commentEndpoint: "dailyStatus/updateGlComment",
+            confirmEndpoint: "dailyStatus/updateGlConfirm",
+        },
+        am: {
+            label: "Assistant Manager (AM)",
+            listEndpoint: "reports/amVerifyItems",
+            listKey: "amList",
+            commentEndpoint: "dailyStatus/updateAmComment",
+            confirmEndpoint: "dailyStatus/updateAmConfirm",
+        },
+    };
+    const verifierCfg = VERIFIER_CONFIG[effectiveRole] || null;
+
     const filters = useSelector((state) => state.filters);
 
     const handleNavigate = (date) => {
@@ -44,57 +79,32 @@ const Verification = ({ showModals, setShowModals }) => {
     };
 
     const fetchVerificationData = () => {
-        if (level >= 20 && level < 30) {
-            axios
-                .get(
-                    `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/reports/tlVerifyItems?ps=${filters.pS}`
-                )
-                .then((result) => {
-                    const extractedData = (result?.data?.tlList || []).map(entry => {
-                        const item = entry.item[0] || {};
-                        return {
-                            _id: entry._id,
-                            line: item.line,
-                            processNo: item.processNo,
-                            workDetail: item.workDetail,
-                            m_spec: entry.dailystatus?.m_spec || [],
-                            remarks: entry.dailystatus?.remarks,
-                            entryFor: entry.dailystatus?.entryFor,
-                            result: entry.result,
-                            pageNo: entry.pageNo
-                        };
-                    });
-                    setTblData(extractedData);
-                })
-                .catch((err) => {
-                    toast.error(`${err.message}`);
+        if (!verifierCfg) return;
+        axios
+            .get(
+                `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/${verifierCfg.listEndpoint}?ps=${filters.pS}`
+            )
+            .then((result) => {
+                const rawEntries = result?.data?.[verifierCfg.listKey] || [];
+                const extractedData = rawEntries.map((entry) => {
+                    const item = (entry.item && entry.item[0]) || {};
+                    return {
+                        _id: entry._id,
+                        line: item.line,
+                        processNo: item.processNo,
+                        workDetail: item.workDetail,
+                        m_spec: entry.dailystatus?.m_spec || [],
+                        remarks: entry.dailystatus?.remarks,
+                        entryFor: entry.dailystatus?.entryFor,
+                        result: entry.result,
+                        pageNo: entry.pageNo,
+                    };
                 });
-        } else if (level === 30) {
-            axios
-                .get(
-                    `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/reports/glVerifyItems?ps=${filters.pS}`
-                )
-                .then((result) => {
-                    const extractedData = (result?.data?.glList || []).map(entry => {
-                        const item = entry.item[0] || {};
-                        return {
-                            _id: entry._id,
-                            line: item.line,
-                            processNo: item.processNo,
-                            workDetail: item.workDetail,
-                            m_spec: entry.dailystatus?.m_spec || [],
-                            remarks: entry.dailystatus?.remarks,
-                            entryFor: entry.dailystatus?.entryFor,
-                            result: entry.result,
-                            pageNo: entry.pageNo
-                        };
-                    });
-                    setTblData(extractedData);
-                })
-                .catch((err) => {
-                    toast.error(`${err.message}`);
-                });
-        }
+                setTblData(extractedData);
+            })
+            .catch((err) => {
+                toast.error(`${err.message}`);
+            });
     };
 
     useEffect(() => {
@@ -103,7 +113,7 @@ const Verification = ({ showModals, setShowModals }) => {
 
     useEffect(() => {
         fetchVerificationData();
-    }, [level, filters, location.key]);
+    }, [effectiveRole, level, filters, location.key]);
 
     const handleSelectAll = () => {
         setSelectAll(!selectAll);
@@ -132,29 +142,16 @@ const Verification = ({ showModals, setShowModals }) => {
     };
 
     const handleSubmit = () => {
-        let data = {
-            ids: selectedRows,
-            user: auth.user._id,
-            comment: comment
-        };
-        if (level >= 20 && level < 30) {
+        if (verifierCfg) {
+            const data = {
+                ids: selectedRows,
+                user: auth.user._id,
+                comment: comment,
+            };
             axios
                 .post(
-                    `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/dailyStatus/updateTlComment`, data
-                )
-                .then(() => {
-                    fetchVerificationData();
-                    toast.success(`Comment Added Successfully`);
-                    setSelectedRows([]);
-                    setSelectAll(false);
-                })
-                .catch((err) => {
-                    toast.error(`${err.message}`);
-                });
-        } else if (level === 30) {
-            axios
-                .post(
-                    `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/dailyStatus/updateGlComment`, data
+                    `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/${verifierCfg.commentEndpoint}`,
+                    data
                 )
                 .then(() => {
                     fetchVerificationData();
@@ -172,40 +169,25 @@ const Verification = ({ showModals, setShowModals }) => {
     };
 
     const approveSelected = () => {
-        if (selectedRows.length > 0) {
-            let data = {
+        if (selectedRows.length > 0 && verifierCfg) {
+            const data = {
                 ids: selectedRows,
-                user: auth.user._id
+                user: auth.user._id,
             };
-            if (level >= 20 && level < 30) {
-                axios
-                    .post(
-                        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/dailyStatus/updateTlConfirm`, data
-                    )
-                    .then(() => {
-                        fetchVerificationData();
-                        toast.success(`Approved`);
-                        setSelectedRows([]);
-                        setSelectAll(false);
-                    })
-                    .catch((err) => {
-                        toast.error(`${err.message}`);
-                    });
-            } else if (level === 30) {
-                axios
-                    .post(
-                        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/dailyStatus/updateGlConfirm`, data
-                    )
-                    .then(() => {
-                        fetchVerificationData();
-                        toast.success(`Approved`);
-                        setSelectedRows([]);
-                        setSelectAll(false);
-                    })
-                    .catch((err) => {
-                        toast.error(`${err.message}`);
-                    });
-            }
+            axios
+                .post(
+                    `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/${verifierCfg.confirmEndpoint}`,
+                    data
+                )
+                .then(() => {
+                    fetchVerificationData();
+                    toast.success(`Approved`);
+                    setSelectedRows([]);
+                    setSelectAll(false);
+                })
+                .catch((err) => {
+                    toast.error(`${err.message}`);
+                });
         } else {
             toast.error(`Select rows`);
         }
@@ -216,7 +198,8 @@ const Verification = ({ showModals, setShowModals }) => {
         const verifyKey = `${type}Verify`;
         const atKey = `${type}At`;
         const commentKey = `${type}Comment`;
-        if (data?.checkItem?.[verifyKey]) {
+        const isNg = String(data?.result || "").trim().toUpperCase() === "NG";
+        if (data?.checkItem?.[verifyKey] || data?.[verifyKey] || isNg) {
             if (data[atKey]) {
                 if (!data[commentKey] || data[commentKey].trim() === "") {
                     return `Approved`;
@@ -340,7 +323,7 @@ const Verification = ({ showModals, setShowModals }) => {
                     <div>
                         <span className="badge bg-light text-dark border px-3 py-2 rounded-pill shadow-sm">
                             <i className="bi bi-person-badge text-primary me-1"></i>
-                            Role: {level >= 20 && level < 30 ? "Team Leader (TL)" : level === 30 ? "Group Leader (GL)" : "Member / Viewer"}
+                            Role: {verifierCfg ? verifierCfg.label : level >= 100 ? "Admin" : "Member / Viewer"}
                         </span>
                     </div>
                 </div>
@@ -504,6 +487,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                     <th scope="col" style={{ minWidth: "140px" }}>Remarks</th>
                                     <th scope="col" style={{ textAlign: "center" }}>TL Status</th>
                                     <th scope="col" style={{ textAlign: "center" }}>GL Status</th>
+                                    <th scope="col" style={{ textAlign: "center" }}>AM Status</th>
                                     <th scope="col" style={{ textAlign: "center" }}>Link</th>
                                 </tr>
                             </thead>
@@ -578,6 +562,9 @@ const Verification = ({ showModals, setShowModals }) => {
                                             <td style={{ textAlign: "center" }}>
                                                 {renderVerificationBadge(getStatusLabel(items, "gl"))}
                                             </td>
+                                            <td style={{ textAlign: "center" }}>
+                                                {renderVerificationBadge(getStatusLabel(items, "am"))}
+                                            </td>
                                             <td style={{ textAlign: "center" }} onClick={() => { handleNavigate(items?.entryFor); handlePages(items.pageNo); }}>
                                                 <Link
                                                     to={`/checkList?line=${encodeURIComponent(items?.checkItem?.line || "")}&processNo=${encodeURIComponent(items?.checkItem?.processNo || "")}`}
@@ -592,7 +579,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                     ))
                                 ) : (
                                     <tr>
-                                        <td colSpan={13} className="text-center py-5">
+                                        <td colSpan={14} className="text-center py-5">
                                             <div className="py-4">
                                                 <div className="d-inline-flex align-items-center justify-content-center bg-secondary bg-opacity-10 text-secondary rounded-circle mb-3" style={{ width: 64, height: 64 }}>
                                                     <i className="bi bi-inbox fs-1"></i>
