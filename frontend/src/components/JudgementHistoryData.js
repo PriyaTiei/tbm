@@ -669,7 +669,11 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
           <div className="d-flex align-items-center gap-1.5 bg-white p-1 rounded-pill border shadow-sm">
             <button
               type="button"
-              className="btn btn-sm rounded-pill px-3 py-1 fw-bold transition-all d-inline-flex align-items-center gap-1"
+              className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all d-inline-flex align-items-center gap-1 ${
+                dateScope === "ALL" && !fromDate && !toDate
+                  ? ""
+                  : "btn-light text-secondary border"
+              }`}
               style={
                 dateScope === "ALL" && !fromDate && !toDate
                   ? {
@@ -681,10 +685,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                     }
                   : {
                       fontSize: "11px",
-                      backgroundColor: "#fef3c7",
-                      color: "#92400e",
-                      border: "1px solid #f59e0b",
-                      boxShadow: "0 1px 3px rgba(245, 158, 11, 0.25)",
+                      borderColor: "#e2e8f0",
                     }
               }
               onClick={() => {
@@ -702,13 +703,13 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                 className={`btn btn-sm rounded-pill px-3 py-1 fw-semibold transition-all d-inline-flex align-items-center gap-1 ${
                   dateScope === "SELECTED" && !fromDate && !toDate
                     ? "btn-primary text-white shadow-sm"
-                    : "text-primary border"
+                    : "btn-light text-secondary border"
                 }`}
                 style={{
                   fontSize: "11px",
                   ...(dateScope === "SELECTED" && !fromDate && !toDate
                     ? {}
-                    : { backgroundColor: "#eff6ff", borderColor: "#bfdbfe" }),
+                    : { borderColor: "#e2e8f0" }),
                 }}
                 onClick={() => {
                   clearDateRange();
