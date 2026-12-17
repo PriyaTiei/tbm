@@ -555,8 +555,8 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
             </button>
           )}
 
-          {/* Delete Button (Level >= 40) */}
-          {level >= 40 && (
+          {/* Delete Button (Admin Only: Level >= 100) */}
+          {level >= 100 && (
             <button
               type="button"
               className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-0 rounded-circle shadow-xs"

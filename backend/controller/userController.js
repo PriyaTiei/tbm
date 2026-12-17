@@ -4,9 +4,37 @@ const ErrorHandler = require("../util/errorHandling");
 const { sendToken } = require("../util/sendToken");
 const jwt = require("jsonwebtoken")
 
+const ROLE_TO_LEVEL = {
+  admin: 100,
+  am: 40,
+  gl: 30,
+  tl: 20,
+  operator: 10,
+  user: 10,
+};
+
+const resolveUserRoleAndLevel = (roleInput, levelInput) => {
+  const normalizedRole = String(roleInput || "").trim().toLowerCase();
+  const level =
+    levelInput !== undefined && levelInput !== null && levelInput !== ""
+      ? Number(levelInput)
+      : ROLE_TO_LEVEL[normalizedRole] || 10;
+
+  let role = normalizedRole;
+  if (!role) {
+    if (level >= 100) role = "admin";
+    else if (level >= 40) role = "am";
+    else if (level >= 30) role = "gl";
+    else if (level >= 20) role = "tl";
+    else role = "user";
+  }
+
+  return { role, level };
+};
+
 exports.createUser = catchAsyncError(async (req, res, next) => {
   
-  const { name, password, confirmPassword, role, level } = req.body;
+  const { name, password, confirmPassword, role, level, email } = req.body;
   if (!name || !password) {
     return next(new ErrorHandler("Please enter user Name & Password", 400));
   }
@@ -19,14 +47,14 @@ exports.createUser = catchAsyncError(async (req, res, next) => {
     );
   }
 
-  const userLevel = level !== undefined ? Number(level) : (role === "admin" ? 100 : 10);
-  const userRole = role || (userLevel >= 100 ? "admin" : userLevel === 30 ? "gl" : userLevel === 20 ? "tl" : "user");
+  const { role: userRole, level: userLevel } = resolveUserRoleAndLevel(role, level);
 
   const user = await UserModel.create({
     name,
     password,
     role: userRole,
     level: userLevel,
+    ...(email ? { email: String(email).trim().toLowerCase() } : {}),
   });
   if (!user) {
     return next(
@@ -42,7 +70,10 @@ exports.createUser = catchAsyncError(async (req, res, next) => {
 
 exports.login = catchAsyncError(async (req, res, next) => {
   const { name, password } = req.body;
-  const user = await UserModel.findOne({ name }).select("+password");
+  const identifier = String(name || "").trim();
+  const user = await UserModel.findOne({
+    $or: [{ name: identifier }, { email: identifier.toLowerCase() }],
+  }).select("+password");
   if (!user) {
     return next(new ErrorHandler("user not found", 404));
   }

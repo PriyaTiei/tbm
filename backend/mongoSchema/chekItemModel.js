@@ -146,6 +146,10 @@ const checkItemSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  amVerify: {
+    type: Boolean,
+    default: false
+  },
   isDeleted: {
     type: Boolean,
     default: false,

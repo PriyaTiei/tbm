@@ -15,8 +15,10 @@ const {
   generateDailyGraph,
   updateGlComment,
   updateTlComment,
+  updateAmComment,
   updateGlConfirm,
-  updateTlConfirm
+  updateTlConfirm,
+  updateAmConfirm
 } = require("../controller/dailyStatusController");
 const dailyStatusRouter = express.Router();
 
@@ -40,6 +42,8 @@ dailyStatusRouter.route("/generateDailyGraph").get(generateDailyGraph)
 
 dailyStatusRouter.route('/updateGlComment').post(updateGlComment);
 dailyStatusRouter.route('/updateTlComment').post(updateTlComment);
+dailyStatusRouter.route('/updateAmComment').post(updateAmComment);
 dailyStatusRouter.route('/updateGlConfirm').post(updateGlConfirm);
 dailyStatusRouter.route('/updateTlConfirm').post(updateTlConfirm);
+dailyStatusRouter.route('/updateAmConfirm').post(updateAmConfirm);
 module.exports = dailyStatusRouter;

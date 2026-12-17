@@ -90,6 +90,10 @@ export default function Title() {
                     {auth.user?.name || "User"}
                     {level >= 100
                       ? " (Admin)"
+                      : level >= 40
+                      ? " (Assistant Manager)"
+                      : level >= 30
+                      ? " (Group Leader)"
                       : level >= 20
                       ? " (Team Leader)"
                       : " (Operator)"}
