@@ -5,10 +5,12 @@ import AllMachineSmileCardDetails from "./AllMachineCardDetails";
 import axios from "axios";
 import { toast } from "react-toastify";
 import SmileCardModify from "../SmileCardModify";
+import JudgementHistoryModel from "../JudgementHistoryModel";
 
 export default function AllMachineSmileCard() {
   const [modify, setModify] = useState(false);
   const [image, setImage] = useState(null);
+  const [showJudgementHistoryModel, setShowJudgementHistoryModel] = useState(false);
   const reduxProcessData = useSelector((state) => state.processData.processData);
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -229,6 +231,16 @@ export default function AllMachineSmileCard() {
             Delete
           </button>
         )}
+
+        <button
+          type="button"
+          className="btn btn-success mx-2"
+          onClick={() => setShowJudgementHistoryModel(true)}
+          disabled={!list?._id}
+          title="History"
+        >
+          Judgement History
+        </button>
       </div>
       {modify ? (
         <SmileCardModify list={list} image={image} setImage={setImage} />
@@ -236,6 +248,13 @@ export default function AllMachineSmileCard() {
         <AllMachineSmileCardDetails key={list._id} list={list} />
       ) : (
         <div>No data found</div>
+      )}
+      {showJudgementHistoryModel && list?._id && (
+        <JudgementHistoryModel
+          showModal={showJudgementHistoryModel}
+          setShowModal={setShowJudgementHistoryModel}
+          checkItem={list._id}
+        />
       )}
     </Fragment>
   );

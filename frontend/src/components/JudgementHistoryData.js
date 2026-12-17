@@ -42,6 +42,55 @@ const formatMeasurementValue = (item) => {
   return "-";
 };
 
+const matchesClientSearch = (item, rawSearch) => {
+  const trimmed = String(rawSearch || "").trim().toLowerCase();
+  if (!trimmed) return true;
+
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  const entryDate = formatEntryYMD(item.entryFor, item.checkedAt);
+  const dmySlash =
+    entryDate && entryDate.length === 10
+      ? `${entryDate.slice(8, 10)}/${entryDate.slice(5, 7)}/${entryDate.slice(0, 4)}`
+      : "";
+  const dmyDash =
+    entryDate && entryDate.length === 10
+      ? `${entryDate.slice(8, 10)}-${entryDate.slice(5, 7)}-${entryDate.slice(0, 4)}`
+      : "";
+  const checkedAtStr = item.checkedAt
+    ? new Date(item.checkedAt).toLocaleString([], {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : "";
+
+  const combined = [
+    item.checkedBy,
+    item.user?.name,
+    item.remarks,
+    item.result,
+    formatMeasurementValue(item),
+    entryDate,
+    item.entryFor,
+    dmySlash,
+    dmyDash,
+    checkedAtStr,
+    item.checkItemInfo?.line,
+    item.checkItemInfo?.processNo,
+    item.checkItemInfo?.workDetail,
+    item.checkItemInfo?.cardNo,
+    item.checkItemInfo?.group,
+  ]
+    .filter((v) => v !== undefined && v !== null && v !== "")
+    .join(" ")
+    .toLowerCase();
+
+  return tokens.every((tok) => combined.includes(tok));
+};
+
 const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const location = useLocation();
   const auth = useSelector((state) => state.auth);
@@ -59,18 +108,44 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
 
   const [rawList, setRawList] = useState([]);
   const [totalDbCount, setTotalDbCount] = useState(0);
+  const [serverPage, setServerPage] = useState(1);
+  const [totalServerPages, setTotalServerPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [error, setError] = useState(null);
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState("");
   const [resultFilter, setResultFilter] = useState("ALL"); // ALL, OK, NG
   const [verificationFilter, setVerificationFilter] = useState("ALL"); // ALL, VERIFIED, UNVERIFIED
   const [dateScope, setDateScope] = useState(byData === "yes" ? "SELECTED" : "ALL"); // ALL | SELECTED (global mode only)
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const prevSelectedDateRef = useRef(selectedDateStr);
+
+  // Debounce typed search so older database records beyond the latest 500 are queried cleanly
+  useEffect(() => {
+    const trimmed = searchTerm.trim();
+    if (trimmed === submittedSearch) return undefined;
+    const timer = setTimeout(() => {
+      setServerPage(1);
+      setSubmittedSearch(trimmed);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchTerm, submittedSearch]);
+
+  const handleSearchSubmit = (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    setServerPage(1);
+    setSubmittedSearch(searchTerm.trim());
+  };
+
+  const clearInlineSearch = () => {
+    setSearchTerm("");
+    setServerPage(1);
+    setSubmittedSearch("");
+  };
 
   // When the header date filter changes in global mode, filter logs strictly to that selected date
   useEffect(() => {
@@ -82,6 +157,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
       setDateScope("SELECTED");
       setFromDate("");
       setToDate("");
+      setServerPage(1);
     }
     prevSelectedDateRef.current = selectedDateStr;
   }, [byData, selectedDateStr]);
@@ -92,6 +168,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
 
   const handleFromDateChange = (val) => {
     setFromDate(val || "");
+    setServerPage(1);
     if (val) {
       setDateScope("ALL");
       if (toDate && val > toDate) {
@@ -102,6 +179,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
 
   const handleToDateChange = (val) => {
     setToDate(val || "");
+    setServerPage(1);
     if (val) {
       setDateScope("ALL");
       if (fromDate && val < fromDate) {
@@ -113,6 +191,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const clearDateRange = () => {
     setFromDate("");
     setToDate("");
+    setServerPage(1);
   };
 
   const baseFilterParams = useMemo(() => {
@@ -156,14 +235,29 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
   const historyQueryStr = useMemo(() => {
     const params = new URLSearchParams(baseFilterParams);
     params.set("limit", "500");
+    params.set("page", String(serverPage));
+    if (submittedSearch) params.set("search", submittedSearch);
+    if (resultFilter !== "ALL") params.set("result", resultFilter);
+    if (verificationFilter !== "ALL") params.set("verification", verificationFilter);
     return params.toString();
-  }, [baseFilterParams]);
+  }, [baseFilterParams, serverPage, submittedSearch, resultFilter, verificationFilter]);
+
+  const prevBaseParamsRef = useRef(baseFilterParams);
+  useEffect(() => {
+    if (baseFilterParams !== prevBaseParamsRef.current) {
+      prevBaseParamsRef.current = baseFilterParams;
+      if (serverPage !== 1) {
+        setServerPage(1);
+      }
+    }
+  }, [baseFilterParams, serverPage]);
 
   // Fetch data - safe, never queries DB with empty checkItem when byData !== "yes"
   useEffect(() => {
     if (byData !== "yes" && (!checkItem || checkItem === "undefined" || checkItem === "null")) {
       setRawList([]);
       setTotalDbCount(0);
+      setTotalServerPages(1);
       setLoading(false);
       setError(null);
       return undefined;
@@ -185,9 +279,11 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
           setTotalDbCount(
             result.data.total !== undefined ? Number(result.data.total) : rows.length
           );
+          setTotalServerPages(Math.max(1, Number(result.data.totalPages) || 1));
         } else {
           setRawList([]);
           setTotalDbCount(0);
+          setTotalServerPages(1);
         }
       })
       .catch((err) => {
@@ -323,27 +419,9 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
         if (item.tl && item.gl && item.am) return false;
       }
 
-      // 3. Search query
-      if (searchTerm.trim() !== "") {
-        const q = searchTerm.toLowerCase();
-        const checkedBy = String(item.checkedBy || "").toLowerCase();
-        const remarks = String(item.remarks || "").toLowerCase();
-        const value = String(formatMeasurementValue(item)).toLowerCase();
-        const entryDate = formatEntryYMD(item.entryFor, item.checkedAt).toLowerCase();
-        const lineName = String(item.checkItemInfo?.line || "").toLowerCase();
-        const procNo = String(item.checkItemInfo?.processNo || "").toLowerCase();
-        const workDetail = String(item.checkItemInfo?.workDetail || "").toLowerCase();
-        if (
-          !checkedBy.includes(q) &&
-          !remarks.includes(q) &&
-          !value.includes(q) &&
-          !entryDate.includes(q) &&
-          !lineName.includes(q) &&
-          !procNo.includes(q) &&
-          !workDetail.includes(q)
-        ) {
-          return false;
-        }
+      // 3. Instant local search (matches cardNo, alternate dates, multi-token, etc.)
+      if (searchTerm.trim() !== "" && !matchesClientSearch(item, searchTerm)) {
+        return false;
       }
 
       return true;
@@ -370,9 +448,11 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
     setCurrentPage(1);
   }, [
     searchTerm,
+    submittedSearch,
     resultFilter,
     verificationFilter,
     pageSize,
+    serverPage,
     dateScope,
     fromDate,
     toDate,
@@ -381,6 +461,8 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
     effectiveLine,
     filters.rS,
     filters.group,
+    filters.processNo,
+    filters.cardNo,
   ]);
 
   // Paginated List
@@ -598,31 +680,47 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
 
       {/* Filter & Search Toolbar */}
       <div className="d-flex flex-wrap align-items-center justify-content-between p-3 bg-light border-bottom gap-3">
-        {/* Search Input */}
-        <div className="position-relative" style={{ minWidth: "220px", maxWidth: "340px", flex: 1 }}>
-          <i
-            className="bi bi-search position-absolute text-muted"
-            style={{ left: "10px", top: "50%", transform: "translateY(-50%)", fontSize: "12px" }}
-          ></i>
-          <input
-            type="text"
-            className="form-control form-control-sm ps-4 rounded-pill"
-            placeholder="Search checked by, remarks, date..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            style={{ fontSize: "12px", height: "32px", borderColor: "#cbd5e1" }}
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              className="btn btn-sm position-absolute text-muted p-0"
-              style={{ right: "10px", top: "50%", transform: "translateY(-50%)" }}
-              onClick={() => setSearchTerm("")}
-            >
-              <i className="bi bi-x-circle-fill"></i>
-            </button>
-          )}
-        </div>
+        {/* Search Input + Explicit Search Button (queries full DB, not capped to latest 500) */}
+        <form
+          onSubmit={handleSearchSubmit}
+          className="d-flex align-items-center gap-1.5"
+          style={{ minWidth: "260px", maxWidth: "430px", flex: 1 }}
+        >
+          <div className="position-relative flex-grow-1">
+            <i
+              className="bi bi-search position-absolute text-muted"
+              style={{ left: "10px", top: "50%", transform: "translateY(-50%)", fontSize: "12px" }}
+            ></i>
+            <input
+              type="text"
+              className="form-control form-control-sm ps-4 pe-4 rounded-pill"
+              placeholder="Search OP, card no, work detail, name, date..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              style={{ fontSize: "12px", height: "32px", borderColor: "#cbd5e1" }}
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                className="btn btn-sm position-absolute text-muted p-0"
+                style={{ right: "10px", top: "50%", transform: "translateY(-50%)" }}
+                onClick={clearInlineSearch}
+                title="Clear search"
+              >
+                <i className="bi bi-x-circle-fill"></i>
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="btn btn-sm btn-primary rounded-pill px-3 fw-semibold shadow-sm"
+            style={{ fontSize: "11px", height: "32px", whiteSpace: "nowrap" }}
+            disabled={loading}
+            title="Search across all inspection logs in database"
+          >
+            Search
+          </button>
+        </form>
 
         {/* Result Filter Tabs */}
         <div className="d-flex align-items-center gap-1 bg-white p-1 rounded-pill border shadow-sm">
@@ -634,9 +732,12 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                 : "btn-light text-secondary border-0"
             }`}
             style={{ fontSize: "11px" }}
-            onClick={() => setResultFilter("ALL")}
+            onClick={() => {
+              setServerPage(1);
+              setResultFilter("ALL");
+            }}
           >
-            All ({rawList.length})
+            All {resultFilter === "ALL" ? `(${rawList.length})` : totalDbCount > 0 ? `(${totalDbCount})` : ""}
           </button>
           <button
             type="button"
@@ -646,9 +747,12 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                 : "btn-light text-secondary border-0"
             }`}
             style={{ fontSize: "11px" }}
-            onClick={() => setResultFilter("OK")}
+            onClick={() => {
+              setServerPage(1);
+              setResultFilter("OK");
+            }}
           >
-            OK ({okCount})
+            OK {resultFilter === "ALL" ? `(${okCount})` : resultFilter === "OK" ? `(${totalDbCount || rawList.length})` : ""}
           </button>
           <button
             type="button"
@@ -658,9 +762,12 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                 : "btn-light text-secondary border-0"
             }`}
             style={{ fontSize: "11px" }}
-            onClick={() => setResultFilter("NG")}
+            onClick={() => {
+              setServerPage(1);
+              setResultFilter("NG");
+            }}
           >
-            NG ({ngCount})
+            NG {resultFilter === "ALL" ? `(${ngCount})` : resultFilter === "NG" ? `(${totalDbCount || rawList.length})` : ""}
           </button>
         </div>
 
@@ -691,6 +798,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
               onClick={() => {
                 setDateScope("ALL");
                 clearDateRange();
+                setServerPage(1);
               }}
               title="Show inspection logs across all dates (ignores header date filter)"
             >
@@ -871,6 +979,24 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                         ? "No judgement records found for the selected filters."
                         : "No history found for this check item."}
                     </p>
+                    {byData === "yes" && dateScope === "SELECTED" && !fromDate && !toDate && selectedDateStr && (
+                      <div className="mt-2">
+                        <small className="text-muted d-block mb-2">
+                          Currently showing logs only for <strong>{selectedDateStr}</strong>.
+                        </small>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold"
+                          onClick={() => {
+                            clearDateRange();
+                            setDateScope("ALL");
+                            setServerPage(1);
+                          }}
+                        >
+                          Search Across All Dates
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -885,33 +1011,63 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
           <div className="text-muted small">
             Showing <span className="fw-semibold text-dark">{startIndex + 1}</span> to{" "}
             <span className="fw-semibold text-dark">{endIndex}</span> of{" "}
-            <span className="fw-semibold text-dark">{totalItems}</span> records
+            <span className="fw-semibold text-dark">{totalItems}</span>{" "}
+            {totalServerPages > 1
+              ? `(Batch ${serverPage} of ${totalServerPages} · ${totalDbCount} total in DB)`
+              : "records"}
           </div>
 
-          <div className="d-flex align-items-center gap-1">
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1"
-              disabled={currentPage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              style={{ fontSize: "11px" }}
-            >
-              <i className="bi bi-chevron-left me-1"></i> Prev
-            </button>
+          <div className="d-flex flex-wrap align-items-center gap-2">
+            {totalServerPages > 1 && (
+              <div className="d-flex align-items-center gap-1 border-end pe-2">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary rounded-pill px-2.5 py-1"
+                  disabled={serverPage <= 1}
+                  onClick={() => setServerPage((p) => Math.max(1, p - 1))}
+                  style={{ fontSize: "11px" }}
+                  title="Load newer 500 records"
+                >
+                  <i className="bi bi-chevron-double-left me-1"></i> Newer 500
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary rounded-pill px-2.5 py-1"
+                  disabled={serverPage >= totalServerPages}
+                  onClick={() => setServerPage((p) => Math.min(totalServerPages, p + 1))}
+                  style={{ fontSize: "11px" }}
+                  title="Load older 500 records"
+                >
+                  Older 500 <i className="bi bi-chevron-double-right ms-1"></i>
+                </button>
+              </div>
+            )}
 
-            <span className="px-2 small fw-semibold text-secondary">
-              Page {currentPage} of {totalPages}
-            </span>
+            <div className="d-flex align-items-center gap-1">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1"
+                disabled={currentPage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                style={{ fontSize: "11px" }}
+              >
+                <i className="bi bi-chevron-left me-1"></i> Prev
+              </button>
 
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1"
-              disabled={currentPage >= totalPages}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              style={{ fontSize: "11px" }}
-            >
-              Next <i className="bi bi-chevron-right ms-1"></i>
-            </button>
+              <span className="px-2 small fw-semibold text-secondary">
+                Page {currentPage} of {totalPages}
+              </span>
+
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1"
+                disabled={currentPage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                style={{ fontSize: "11px" }}
+              >
+                Next <i className="bi bi-chevron-right ms-1"></i>
+              </button>
+            </div>
           </div>
         </div>
       )}
