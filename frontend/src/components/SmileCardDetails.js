@@ -416,7 +416,7 @@ function SmileCardDetails({ list, image, setImage, setRecordAbnormalityShowModal
                     Done by : {checkedBy}
                   </spam>
                 </h6>
-                {level >= 20 && (
+                {level >= 30 && (
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={resetHandler}

@@ -942,8 +942,8 @@ function Filters() {
               <span>Schedule List</span>
             </button>
 
-            {/* TL/GL Verification */}
-            {level >= 20 && (
+            {/* GL/AM Verification */}
+            {level >= 30 && (
               <Link to="/verification" style={{ textDecoration: "none" }}>
                 <button
                   type="button"
@@ -965,7 +965,7 @@ function Filters() {
                     transition: "all 0.2s ease",
                     cursor: "pointer",
                   }}
-                  title="TL/GL/AM Verification"
+                  title="GL/AM Verification"
                 >
                   <i
                     className={`bi bi-calendar-check ${isVerificationActive ? "text-white" : "text-success"

@@ -519,8 +519,8 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
             )}
           </button>
 
-          {/* Update Button (Level >= 20) */}
-          {level >= 20 && (
+          {/* Update Button (Level >= 30) */}
+          {level >= 30 && (
             <button
               type="button"
               className="btn btn-sm btn-warning d-inline-flex align-items-center gap-1 px-1.5 py-0.5 rounded shadow-xs text-dark fw-semibold"

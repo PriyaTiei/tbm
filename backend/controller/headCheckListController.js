@@ -1320,7 +1320,6 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     _id,
     group,
     m_spec,
-    tlVerify,
     glVerify,
     amVerify,
   } = req.body;
@@ -1370,7 +1369,6 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     y: intY,
     group,
     m_spec: jsonMSpec,
-    tlVerify,
     glVerify,
     ...(amVerify !== undefined ? { amVerify } : {}),
     updatedAt: new Date(),
@@ -1621,7 +1619,6 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
     group,
     m_spec,
     glVerify,
-    tlVerify,
     amVerify
   } = req.body;
 
@@ -1669,7 +1666,6 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       group,
       m_spec: jsonMSpec,
       glVerify,
-      tlVerify,
       ...(amVerify !== undefined ? { amVerify } : {}),
     });
     return res.status(200).json({

@@ -161,7 +161,7 @@ export function AppSidebar({ children }) {
             CheckItems Management
           </div>
 
-          {level >= 20 && (
+          {level >= 30 && (
             <Link
               to="/addCheckItems"
               onClick={handleClose}
@@ -250,8 +250,6 @@ export function AppSidebar({ children }) {
                       ? "Assistant Manager"
                       : level >= 30
                       ? "Group Leader"
-                      : level >= 20
-                      ? "Team Leader"
                       : "Operator"
                     : "Not signed in"}
                 </small>

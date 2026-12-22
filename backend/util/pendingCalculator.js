@@ -614,7 +614,6 @@ const buildHolidayMap = async ({ HolidayCalendarModel, startYMD, endYMD }) => {
 const formatVerificationSummary = (statusDoc) => {
   if (!statusDoc) return "-";
   const approved = [];
-  if (statusDoc.tl) approved.push("TL");
   if (statusDoc.gl) approved.push("GL");
   if (statusDoc.am) approved.push("AM");
   if (approved.length > 0) return approved.join(" / ");
