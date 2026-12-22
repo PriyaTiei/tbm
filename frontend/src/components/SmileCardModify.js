@@ -110,7 +110,6 @@ function SmileCardDetails({ list, image, setImage }) {
     _id,
     m_spec,
     group,
-    tlVerify,
     glVerify,
     amVerify
   } = list;
@@ -128,7 +127,6 @@ function SmileCardDetails({ list, image, setImage }) {
   const [actionNew, setActionNew] = useState(action == null ? "" : action);
   const [cardNoNew, setCardNoNew] = useState(cardNo == null ? "" : cardNo);
   const [groupNew, setGroupNew] = useState(group == null ? "" : group);
-  const [tlVerifys, setVerifTL] = useState(tlVerify ? tlVerify : false);
   const [glVerifys, setVerifGL] = useState(glVerify ? glVerify : false);
   const [amVerifys, setVerifAM] = useState(amVerify ? amVerify : false);
   const [categoryCtrlNew, setCategoryCtrlNew] = useState(
@@ -400,7 +398,6 @@ function SmileCardDetails({ list, image, setImage }) {
       formData.append("_id", _id);
       formData.append("group", groupNew);
       formData.append("m_spec", JSON.stringify(labelUnitss));
-      formData.append("tlVerify", tlVerifys);
       formData.append("glVerify", glVerifys);
       formData.append("amVerify", amVerifys);
 
@@ -878,20 +875,6 @@ function SmileCardDetails({ list, image, setImage }) {
                 value={workManpowerNew}
                 onChange={(e) => setWorkManpowerNew(e.target.value)}
               />
-            </div>
-          </div>
-        </li>
-        <li>
-          <div className="d-flex">
-            <div className="firstCol">
-              {" "}
-              TL Approval required
-            </div>
-            <div className="secondCol">
-              <select className="form-control" value={tlVerifys} onChange={(e) => setVerifTL(e.target.value)}>
-                <option value={false}>Not Required</option>
-                <option value={true}>Required</option>
-              </select>
             </div>
           </div>
         </li>

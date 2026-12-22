@@ -64,7 +64,6 @@ function SmileCardAdd() {
   const [wHrNew, setWHrNew] = useState("");
   const [workDetailNew, setWorkDetailNew] = useState("");
   const [workManpowerNew, setWorkManpowerNew] = useState("");
-  const [tlVerify, setVerifTL] = useState(false);
   const [glVerify, setGlVerify] = useState(false);
   const [amVerify, setAmVerify] = useState(false);
   const [workOnePointNew, setWorkOnePointNew] = useState("");
@@ -285,7 +284,6 @@ function SmileCardAdd() {
       formData.append("tool", toolNew);
       formData.append("workDetail", workDetailNew);
       formData.append("workOnePoint", workOnePointNew);
-      formData.append("tlVerify", tlVerify);
       formData.append("glVerify", glVerify);
       formData.append("amVerify", amVerify);
       formData.append("categoryCtrl", categoryCtrlNew);
@@ -747,18 +745,7 @@ function SmileCardAdd() {
                   <i className="bi bi-person-check-fill me-1"></i> Approval Settings
                 </h6>
                 <div className="row g-3">
-                  <div className="col-12 col-sm-4">
-                    <label className="tbm-label">TL Approval</label>
-                    <select
-                      className="form-select tbm-select"
-                      value={tlVerify}
-                      onChange={(e) => setVerifTL(e.target.value === "true" || e.target.value === true)}
-                    >
-                      <option value={false}>Not Required</option>
-                      <option value={true}>Required</option>
-                    </select>
-                  </div>
-                  <div className="col-12 col-sm-4">
+                  <div className="col-12 col-sm-6">
                     <label className="tbm-label">GL Approval</label>
                     <select
                       className="form-select tbm-select"
@@ -769,7 +756,7 @@ function SmileCardAdd() {
                       <option value={true}>Required</option>
                     </select>
                   </div>
-                  <div className="col-12 col-sm-4">
+                  <div className="col-12 col-sm-6">
                     <label className="tbm-label">AM Approval</label>
                     <select
                       className="form-select tbm-select"

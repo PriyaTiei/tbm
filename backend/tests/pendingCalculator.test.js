@@ -1389,10 +1389,10 @@ async function runTests() {
       value: isNg ? "Leak" : "OK",
       remarks: idx === 0 ? 'Loose "cap", check' : "Good",
       checkedBy: "UserA",
-      tl: isNg,
-      tlComment: isNg ? "Fix soon" : "",
-      gl: false,
-      glComment: "",
+      gl: isNg,
+      glComment: isNg ? "Fix soon" : "",
+      am: false,
+      amComment: "",
     });
   }
   csvStatuses.push({
@@ -1404,8 +1404,8 @@ async function runTests() {
     value: "Old",
     remarks: "Oct issue",
     checkedBy: "UserB",
-    tl: true,
     gl: true,
+    am: true,
   });
 
   delete require.cache[require.resolve("../controller/dailyStatusController")];
@@ -1425,8 +1425,8 @@ async function runTests() {
         if (filter.entryFor?.$in && !filter.entryFor.$in.includes(doc.entryFor)) return false;
         if (filter.$or) {
           const orPass = filter.$or.some((cond) => {
-            if (cond.tl === true) return doc.tl === true;
             if (cond.gl === true) return doc.gl === true;
+            if (cond.am === true) return doc.am === true;
             if (cond.entryFor?.$regex) return cond.entryFor.$regex.test(doc.entryFor);
             return false;
           });
@@ -1527,6 +1527,8 @@ async function runTests() {
   assert.ok(allCsvRes.output.startsWith("\uFEFF"), "Must include UTF-8 BOM for Excel");
   const allLines = allCsvRes.output.replace(/^\uFEFF/, "").trim().split(/\r\n/);
   assert.strictEqual(allLines.length, 652); // 1 header + 651 data rows
+  assert.ok(!allLines[0].includes("TL Verified") && !allLines[0].includes("TL Comment"));
+  assert.ok(allLines[0].includes("GL Verified") && allLines[0].includes("AM Verified"));
   assert.ok(allLines[1].includes('"Inspect ""valve"", line 1 floor"'), "Escapes quotes, commas, newlines");
   assert.ok(allLines[1].includes('"Loose ""cap"", check"'));
 
@@ -1551,7 +1553,7 @@ async function runTests() {
   assert.strictEqual(wideRangeOut.body.total, 651);
   assert.strictEqual(wideRangeOut.body.dailyStatusAll.length, 100);
 
-  // 19. AM Role & Sequential Verification Flow (TL -> GL -> AM)
+  // 19. AM Role & Sequential Verification Flow (GL -> AM, TL removed)
   const createdUsers = [];
   const userModelId = require.resolve("../mongoSchema/userModel");
   require.cache[userModelId] = {
@@ -1635,16 +1637,33 @@ async function runTests() {
   assert.strictEqual(emailLoginRes.statusCode, 200);
   assert.strictEqual(emailLoginRes.body.user.role, "am");
 
-  // Stateful mock DB for sequential verification (TL -> GL -> AM)
+  // TL role creation is rejected
+  let tlCreateErr = null;
+  try {
+    await makeCall(userCtrl.createUser, {
+      body: {
+        name: "legacy_tl",
+        password: "secret",
+        confirmPassword: "secret",
+        role: "tl",
+      },
+    });
+  } catch (err) {
+    tlCreateErr = err;
+  }
+  assert.ok(tlCreateErr);
+  assert.strictEqual(tlCreateErr.statusCode, 400);
+
+  // Stateful mock DB for sequential verification (GL -> AM); legacy tlVerify:true must NOT block GL/AM
   const seqItems = [
     { _id: "ci_seq", line: "UTILITY", processNo: "OP1", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: true, glVerify: true, amVerify: true },
     { _id: "ci_am_only", line: "UTILITY", processNo: "OP2", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: false, glVerify: false, amVerify: true },
     { _id: "ci_ng", line: "UTILITY", processNo: "OP3", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: false, glVerify: false, amVerify: false },
   ];
   const seqDailyStatuses = [
-    { _id: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
-    { _id: "ds_2", checkItem: "ci_am_only", entryFor: "2026-12-17", result: "OK", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
-    { _id: "ds_3", checkItem: "ci_ng", entryFor: "2026-12-17", result: "NG", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
+    { _id: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", gl: false, am: false, glBy: null, amBy: null, glAt: null, amAt: null },
+    { _id: "ds_2", checkItem: "ci_am_only", entryFor: "2026-12-17", result: "OK", pS: "P", gl: false, am: false, glBy: null, amBy: null, glAt: null, amAt: null },
+    { _id: "ds_3", checkItem: "ci_ng", entryFor: "2026-12-17", result: "NG", pS: "P", gl: false, am: false, glBy: null, amBy: null, glAt: null, amAt: null },
   ];
   let seqVerifications = [
     { _id: "dsv_1", dailyStatusItemId: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", tlVerify: true, glVerify: true, amVerify: true },
@@ -1750,28 +1769,21 @@ async function runTests() {
     Module._load = origLoad13;
   }
 
-  // Initial queue state: TL sees dsv_1 + dsv_3 (NG); GL sees nothing (waiting on TL); AM sees ONLY dsv_2 (amVerify-only)
-  let tlQ = await makeCall(seqReportsCtrl.tlVerifyItems, { query: { ps: "P" } });
+  // TL handlers are removed
+  assert.strictEqual(seqReportsCtrl.tlVerifyItems, undefined);
+  assert.strictEqual(seqDailyCtrl.updateTlConfirm, undefined);
+  assert.strictEqual(seqDailyCtrl.updateTlComment, undefined);
+
+  // Initial queue state: GL sees dsv_1 + dsv_3 (NG) immediately even with legacy tlVerify:true; AM sees ONLY dsv_2 (amVerify-only)
   let glQ = await makeCall(seqReportsCtrl.glVerifyItems, { query: { ps: "P" } });
   let amQ = await makeCall(seqReportsCtrl.amVerifyItems, { query: { ps: "P" } });
-  assert.deepStrictEqual(tlQ.body.tlList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
-  assert.strictEqual(glQ.body.glList.length, 0);
+  assert.deepStrictEqual(glQ.body.glList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
   assert.deepStrictEqual(amQ.body.amList.map((x) => x._id), ["dsv_2"]);
 
   // AM approves dsv_2 (only AM was required -> deleted from queue immediately)
   await makeCall(seqDailyCtrl.updateAmConfirm, { body: { ids: ["dsv_2"], user: "am_user" } });
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_2").am, true);
   assert.strictEqual(seqVerifications.some((v) => v._id === "dsv_2"), false);
-
-  // TL approves dsv_1 & dsv_3 -> stays in queue for GL, AM still cannot see until GL approves
-  await makeCall(seqDailyCtrl.updateTlConfirm, { body: { ids: ["dsv_1", "dsv_3"], user: "tl_user" } });
-  assert.strictEqual(seqVerifications.length, 2);
-  tlQ = await makeCall(seqReportsCtrl.tlVerifyItems, { query: { ps: "P" } });
-  glQ = await makeCall(seqReportsCtrl.glVerifyItems, { query: { ps: "P" } });
-  amQ = await makeCall(seqReportsCtrl.amVerifyItems, { query: { ps: "P" } });
-  assert.strictEqual(tlQ.body.tlList.length, 0);
-  assert.deepStrictEqual(glQ.body.glList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
-  assert.strictEqual(amQ.body.amList.length, 0);
 
   // GL approves dsv_1 & dsv_3 -> stays in queue for AM, now AM sees both!
   await makeCall(seqDailyCtrl.updateGlConfirm, { body: { ids: ["dsv_1", "dsv_3"], user: "gl_user" } });
@@ -1788,12 +1800,23 @@ async function runTests() {
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_1").am, true);
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_3").amComment, "Verified NG");
 
-  // changeVerified supports role=am and rejects unknown role
+  // changeVerified supports role=am and rejects tl & unknown roles
   const toggleAmRes = await makeCall(seqDailyCtrl.changeVerified, {
     query: { id: "ds_1", role: "am", status: "false" },
   });
   assert.strictEqual(toggleAmRes.statusCode, 201);
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_1").am, false);
+
+  let tlRoleErr = null;
+  try {
+    await makeCall(seqDailyCtrl.changeVerified, {
+      query: { id: "ds_1", role: "tl", status: "true" },
+    });
+  } catch (err) {
+    tlRoleErr = err;
+  }
+  assert.ok(tlRoleErr);
+  assert.strictEqual(tlRoleErr.statusCode, 400);
 
   let badRoleErr = null;
   try {
@@ -2161,14 +2184,14 @@ async function runTests() {
   );
   assert.strictEqual(dec3OkRow.status, "OK");
   assert.strictEqual(dec3OkRow.actualValue, "42");
-  assert.strictEqual(dec3OkRow.verification, "TL");
+  assert.strictEqual(dec3OkRow.verification, "Pending Approval");
 
   const dec4NgRow = rangeAll.items.find(
     (r) => r.scheduledDate === "2026-12-04" && r.checkItemId === "sched_friday_1"
   );
   assert.strictEqual(dec4NgRow.status, "NG");
   assert.strictEqual(dec4NgRow.actualValue, "Loose");
-  assert.strictEqual(dec4NgRow.verification, "TL / GL");
+  assert.strictEqual(dec4NgRow.verification, "GL");
 
   const dec18HolRows = rangeAll.items.filter((r) => r.scheduledDate === "2026-12-18");
   assert.strictEqual(dec18HolRows.length, 2);

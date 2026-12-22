@@ -206,7 +206,7 @@ export default function AllMachineSmileCard() {
         </div>
 
 
-        {level >= 20 && (
+        {level >= 30 && (
           <button className="btn btn-warning mx-2" onClick={modifyHandler}>
             <i
               className="bi bi-pencil"

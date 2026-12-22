@@ -24,18 +24,9 @@ const Verification = ({ showModals, setShowModals }) => {
             ? "am"
             : roleStr === "gl" || (level >= 30 && level < 40)
             ? "gl"
-            : roleStr === "tl" || (level >= 20 && level < 30)
-            ? "tl"
             : "";
 
     const VERIFIER_CONFIG = {
-        tl: {
-            label: "Team Leader (TL)",
-            listEndpoint: "reports/tlVerifyItems",
-            listKey: "tlList",
-            commentEndpoint: "dailyStatus/updateTlComment",
-            confirmEndpoint: "dailyStatus/updateTlConfirm",
-        },
         gl: {
             label: "Group Leader (GL)",
             listEndpoint: "reports/glVerifyItems",
@@ -485,7 +476,6 @@ const Verification = ({ showModals, setShowModals }) => {
                                     <th scope="col" style={{ minWidth: "95px" }}>Date</th>
                                     <th scope="col" style={{ textAlign: "center" }}>Status</th>
                                     <th scope="col" style={{ minWidth: "140px" }}>Remarks</th>
-                                    <th scope="col" style={{ textAlign: "center" }}>TL Status</th>
                                     <th scope="col" style={{ textAlign: "center" }}>GL Status</th>
                                     <th scope="col" style={{ textAlign: "center" }}>AM Status</th>
                                     <th scope="col" style={{ textAlign: "center" }}>Link</th>
@@ -557,9 +547,6 @@ const Verification = ({ showModals, setShowModals }) => {
                                                 {items?.remarks || "--"}
                                             </td>
                                             <td style={{ textAlign: "center" }}>
-                                                {renderVerificationBadge(getStatusLabel(items, "tl"))}
-                                            </td>
-                                            <td style={{ textAlign: "center" }}>
                                                 {renderVerificationBadge(getStatusLabel(items, "gl"))}
                                             </td>
                                             <td style={{ textAlign: "center" }}>
@@ -579,7 +566,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                     ))
                                 ) : (
                                     <tr>
-                                        <td colSpan={14} className="text-center py-5">
+                                        <td colSpan={13} className="text-center py-5">
                                             <div className="py-4">
                                                 <div className="d-inline-flex align-items-center justify-content-center bg-secondary bg-opacity-10 text-secondary rounded-circle mb-3" style={{ width: 64, height: 64 }}>
                                                     <i className="bi bi-inbox fs-1"></i>
