@@ -245,7 +245,13 @@ export default function AllMachineSmileCard() {
         </button>
       </div>
       {modify ? (
-        <SmileCardModify list={list} image={image} setImage={setImage} />
+        <SmileCardModify
+          key={list?._id || "machine-modify"}
+          list={list}
+          image={image}
+          setImage={setImage}
+          onSaved={getMachineById}
+        />
       ) : list ? (
         <AllMachineSmileCardDetails key={list._id} list={list} />
       ) : (

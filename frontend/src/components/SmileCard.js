@@ -401,7 +401,13 @@ function SmileCard() {
           <Fragment>
             {checkItem.success && totalCount > 0 ? (
               modify ? (
-                <SmileCardModify list={list} image={image} setImage={setImage} />
+                <SmileCardModify
+                  key={list?._id || "smile-card-modify"}
+                  list={list}
+                  image={image}
+                  setImage={setImage}
+                  onSaved={() => dispatch(getCheckItem(queryStr, page, entryForQueryStr))}
+                />
               ) : (
                 <div >
                   <SmileCardDetails

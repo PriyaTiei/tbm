@@ -197,7 +197,7 @@ export default function AlldelMachineSmileCard() {
         )} */}
       </div>
       {modify ? (
-        <SmileCardModify list={list} image={image} setImage={setImage} />
+        <SmileCardModify key={list?._id || "del-machine-modify"} list={list} image={image} setImage={setImage} />
       ) : list ? (
         <AlldelMachineSmileCardDetails list={list} />
       ) : (

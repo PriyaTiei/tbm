@@ -2868,6 +2868,59 @@ async function runTests() {
   assert.strictEqual(qGl2Delegated.body.glList[0].routeReason, "pic2_delegated");
   assert.strictEqual(qGl3Delegated.body.glList.length, 0);
 
+  // Changing card glVerify -> false hides old OK snapshot, but keeps NG snapshot
+  picItems23[0].glVerify = false;
+  const qGlDisabledOk = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_1" } });
+  assert.strictEqual(qGlDisabledOk.body.glList.length, 0);
+
+  picDsv23[0].result = "NG";
+  const qGlDisabledNg = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_1" } });
+  assert.strictEqual(qGlDisabledNg.body.glList.length, 1);
+  picItems23[0].glVerify = true;
+  picDsv23[0].result = "OK";
+
+  // (i) reportsController.getVerifyItems attaches GL PIC 1 & PIC 2 display names
+  const userMod23 = require("../mongoSchema/userModel");
+  const origUserFind23 = userMod23.find;
+  userMod23.find = () => {
+    const users = [
+      { _id: "gl_1", name: "Siva GL", role: "gl", level: 30 },
+      { _id: "gl_2", name: "Anil GL", role: "gl", level: 30 },
+    ];
+    return { select: () => ({ lean: async () => users }) };
+  };
+  const dsMod23 = require("../mongoSchema/dailyStatusModel");
+  const origDsAgg23 = dsMod23.aggregate;
+  dsMod23.aggregate = async () => [
+    {
+      _id: "ds_gv_1",
+      entryFor: "2026-12-28",
+      result: "OK",
+      pS: "P",
+      checkItem: {
+        _id: "pic_ci_1",
+        line: "FACILITY",
+        processNo: "OP1",
+        pS: "P",
+        d: [9999],
+        w: [9999],
+        m: [9999],
+        y: [9999],
+        glVerify: true,
+        amVerify: false,
+        glPic1: "gl_1",
+        glPic2: "gl_2",
+      },
+    },
+  ];
+  const gvRes23 = await makeCall(repCtrl23.getVerifyItems, { query: { ps: "P" } });
+  dsMod23.aggregate = origDsAgg23;
+  userMod23.find = origUserFind23;
+  assert.strictEqual(gvRes23.statusCode, 200);
+  assert.strictEqual(gvRes23.body.dailyItemsWithGlTlVerify.length, 1);
+  assert.strictEqual(gvRes23.body.dailyItemsWithGlTlVerify[0].glPic1Name, "Siva GL");
+  assert.strictEqual(gvRes23.body.dailyItemsWithGlTlVerify[0].glPic2Name, "Anil GL");
+
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
 

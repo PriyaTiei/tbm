@@ -82,6 +82,8 @@ const Verification = ({ showModals, setShowModals }) => {
                     const item = (entry.item && entry.item[0]) || {};
                     return {
                         _id: entry._id,
+                        checkItemId: item._id || entry.checkItem || "",
+                        pS: item.pS || entry.pS || filters.pS || "P",
                         line: item.line,
                         processNo: item.processNo,
                         workDetail: item.workDetail,
@@ -441,7 +443,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                                                 {items?.assignedPic2Name || "PIC 2"}
                                                             </div>
                                                             <span className="badge bg-info-subtle text-info border border-info-subtle mt-1">
-                                                                Assigned by PIC 1 (PIC 2)
+                                                                From {items?.assignedPic1Name || "PIC 1"} → PIC 2
                                                             </span>
                                                         </>
                                                     ) : items?.routeReason === "delegated_by_pic1" ? (
@@ -450,7 +452,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                                                 {items?.assignedPic1Name || "PIC 1"}
                                                             </div>
                                                             <span className="badge bg-warning-subtle text-dark border border-warning-subtle mt-1">
-                                                                Sent to {items?.assignedPic2Name || "PIC 2"}
+                                                                Sent to {items?.assignedPic2Name || "PIC 2"} (PIC 2)
                                                             </span>
                                                         </>
                                                     ) : (
@@ -461,7 +463,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                                 </td>
                                                 <td style={{ textAlign: "center" }} onClick={() => { handleNavigate(items?.entryFor); handlePages(items.pageNo); }}>
                                                     <Link
-                                                        to={`/checkList?line=${encodeURIComponent(items?.line || "")}&processNo=${encodeURIComponent(items?.processNo || "")}`}
+                                                        to={`/checkList?line=${encodeURIComponent(items?.line || "")}&processNo=${encodeURIComponent(items?.processNo || "")}&pS=${encodeURIComponent(items?.pS || filters.pS || "P")}${items?.checkItemId ? `&checkItemId=${encodeURIComponent(items.checkItemId)}` : ""}`}
                                                         className="btn btn-sm btn-outline-primary rounded-pill px-2 py-0 fw-semibold text-nowrap d-inline-flex align-items-center gap-1 shadow-sm"
                                                         style={{ fontSize: "11px", textDecoration: "none" }}
                                                     >
@@ -508,6 +510,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                     <th scope="col" style={{ minWidth: "140px" }}>Remarks</th>
                                     <th scope="col" style={{ textAlign: "center" }}>GL Status</th>
                                     <th scope="col" style={{ textAlign: "center" }}>AM Status</th>
+                                    <th scope="col" style={{ minWidth: "150px" }}>Assigned PIC</th>
                                     <th scope="col" style={{ textAlign: "center" }}>Link</th>
                                 </tr>
                             </thead>
@@ -582,9 +585,26 @@ const Verification = ({ showModals, setShowModals }) => {
                                             <td style={{ textAlign: "center" }}>
                                                 {renderVerificationBadge(getStatusLabel(items, "am"))}
                                             </td>
+                                            <td className="small">
+                                                {items?.checkItem?.glVerify ? (
+                                                    <div>
+                                                        <span className="text-muted">GL:</span>{" "}
+                                                        <span className="fw-semibold text-dark">
+                                                            {items?.glPic1Name || "All GLs"}
+                                                        </span>
+                                                        {items?.glPic2Name && (
+                                                            <span className="badge bg-info-subtle text-info border border-info-subtle ms-1">
+                                                                → {items.glPic2Name}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                ) : (
+                                                    <span className="text-muted">--</span>
+                                                )}
+                                            </td>
                                             <td style={{ textAlign: "center" }} onClick={() => { handleNavigate(items?.entryFor); handlePages(items.pageNo); }}>
                                                 <Link
-                                                    to={`/checkList?line=${encodeURIComponent(items?.checkItem?.line || "")}&processNo=${encodeURIComponent(items?.checkItem?.processNo || "")}`}
+                                                    to={`/checkList?line=${encodeURIComponent(items?.checkItem?.line || "")}&processNo=${encodeURIComponent(items?.checkItem?.processNo || "")}&pS=${encodeURIComponent(items?.checkItem?.pS || filters.pS || "P")}${items?.checkItem?._id ? `&checkItemId=${encodeURIComponent(items.checkItem._id)}` : ""}`}
                                                     className="btn btn-sm btn-outline-primary rounded-pill px-2 py-0 fw-semibold text-nowrap d-inline-flex align-items-center gap-1 shadow-sm"
                                                     style={{ fontSize: "11px", textDecoration: "none" }}
                                                 >
@@ -596,7 +616,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                     ))
                                 ) : (
                                     <tr>
-                                        <td colSpan={13} className="text-center py-5">
+                                        <td colSpan={14} className="text-center py-5">
                                             <div className="py-4">
                                                 <div className="d-inline-flex align-items-center justify-content-center bg-secondary bg-opacity-10 text-secondary rounded-circle mb-3" style={{ width: 64, height: 64 }}>
                                                     <i className="bi bi-inbox fs-1"></i>

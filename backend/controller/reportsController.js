@@ -1367,8 +1367,9 @@ const fetchRoleVerifyItems = async (req, role) => {
     const ds = entry.dailystatus || {};
     const isNg = String(entry.result || ds.result || "").trim().toUpperCase() === "NG";
 
-    const glRequired = Boolean(entry.glVerify || ci.glVerify || isNg);
-    const amRequired = Boolean(entry.amVerify || ci.amVerify || isNg);
+    const hasCheckItem = Boolean(ci && ci._id);
+    const glRequired = Boolean((hasCheckItem && ci.glVerify !== undefined ? ci.glVerify : entry.glVerify) || isNg);
+    const amRequired = Boolean((hasCheckItem && ci.amVerify !== undefined ? ci.amVerify : entry.amVerify) || isNg);
 
     const glDone = Boolean(ds.gl || ds.glBy || ds.glAt);
     const amDone = Boolean(ds.am || ds.amBy || ds.amAt);
@@ -1481,11 +1482,33 @@ exports.getVerifyItems = catchAsyncError(async (req, res, next) => {
     );
   });
 
+  const usersById = new Map();
+  if (typeof UserModel?.find === "function") {
+    const query = UserModel.find({});
+    const userDocs =
+      query && typeof query.select === "function"
+        ? await query.select("_id name email role level").lean()
+        : await query;
+    if (Array.isArray(userDocs)) {
+      userDocs.forEach((u) => {
+        if (u && u._id) usersById.set(String(u._id), u);
+      });
+    }
+  }
+  const getPicName = (val) => {
+    if (!val) return null;
+    const id = typeof val === "object" && val._id ? String(val._id) : String(val);
+    return usersById.get(id)?.name || null;
+  };
+
   if (dailyItemsWithGlTlVerify && Array.isArray(dailyItemsWithGlTlVerify)) {
     dailyItemsWithGlTlVerify.forEach((dItem) => {
       if (!dItem.hasOwnProperty("m_spec")) {
         dItem.m_spec = [];
       }
+      const ci = dItem.checkItem || {};
+      dItem.glPic1Name = getPicName(ci.glPic1);
+      dItem.glPic2Name = getPicName(ci.glPic2);
     });
   }
   // const tlListPromises = dailyItemsWithGlTlVerify.map(async (item) => {
