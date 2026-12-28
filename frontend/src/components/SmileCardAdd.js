@@ -9,6 +9,7 @@ import { useSelector } from "react-redux";
 // import FlavorForm from "./MultipleOptions";
 import { Button, Form, Row, Col } from "react-bootstrap";
 import { UTILITY_MASTER_MAP, FACILITY_MASTER_MAP, getActivePlantInfo } from "../config/plantEquipmentMaster";
+import PdfAttachmentList, { validatePdfFiles } from "./common/PdfAttachmentList";
 
 function SmileCardAdd() {
   const { pS } = useSelector((state) => state.filters);
@@ -32,9 +33,23 @@ function SmileCardAdd() {
 
   const [selectedFile, setSelectedFile] = useState("");
   const fileInputRef = useRef(null);
+  const [selectedPdfFiles, setSelectedPdfFiles] = useState([]);
+  const pdfInputRef = useRef(null);
+  const [pdfsNew, setPdfsNew] = useState([]);
 
   const selectedFileHandler = (e) => {
     setSelectedFile(e.target.files[0]);
+  };
+
+  const selectedPdfHandler = (e) => {
+    const check = validatePdfFiles(e.target.files);
+    if (!check.valid) {
+      toast.error(check.error);
+      e.target.value = "";
+      setSelectedPdfFiles([]);
+      return;
+    }
+    setSelectedPdfFiles(check.files);
   };
 
   const [actionNew, setActionNew] = useState("");
@@ -268,6 +283,50 @@ function SmileCardAdd() {
       });
   };
 
+  const uploadPdfs = (e) => {
+    e.preventDefault();
+    if (!selectedPdfFiles.length) {
+      toast.warning("Please select one or more .pdf files first");
+      return;
+    }
+    const formData = new FormData();
+    selectedPdfFiles.forEach((file) => formData.append("pdfs", file));
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/uploadPdf`,
+        formData
+      )
+      .then((result) => {
+        const uploaded = result?.data?.filenames || [];
+        if (uploaded.length) {
+          setPdfsNew((prev) => Array.from(new Set([...prev, ...uploaded])));
+        }
+        setSelectedPdfFiles([]);
+        if (pdfInputRef.current) pdfInputRef.current.value = "";
+        toast.success(`${uploaded.length || 1} PDF(s) uploaded successfully`);
+      })
+      .catch((err) => {
+        toast.error(
+          err?.response?.data?.message || "Failed to upload PDF(s). Max 10 MB per .pdf file."
+        );
+      });
+  };
+
+  const removePdf = (filename) => {
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/removePdf`,
+        { filename }
+      )
+      .then((result) => {
+        setPdfsNew((prev) => prev.filter((name) => name !== filename));
+        toast.success(result?.data?.message || "PDF removed successfully");
+      })
+      .catch((err) => {
+        toast.error(err?.response?.data?.message || "Failed to remove PDF");
+      });
+  };
+
   const saveData = (e) => {
     console.log(labelUnits)
     if (cycleNew) {
@@ -281,6 +340,7 @@ function SmileCardAdd() {
       // formData.append("image", selectedFile);
 
       formData.append("images", imagesNew);
+      formData.append("pdfs", pdfsNew.join(","));
       //// formData.append("createdAt" ,createdAtNew);
 
       formData.append("action", actionNew);
@@ -858,6 +918,42 @@ function SmileCardAdd() {
                     placeholder="Auto-populated or enter filename"
                   />
                 </div>
+                <hr className="my-3" />
+                <label className="tbm-label mb-2">
+                  <i className="bi bi-file-earmark-pdf-fill text-danger me-1"></i>
+                  Reference PDFs (Multiple, max 10 MB each)
+                </label>
+                <div className="tbm-upload-controls">
+                  <input
+                    ref={pdfInputRef}
+                    type="file"
+                    id="uploadPdf"
+                    accept=".pdf,application/pdf"
+                    multiple
+                    className="form-control tbm-input"
+                    style={{ maxWidth: "260px" }}
+                    onChange={selectedPdfHandler}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline-danger fw-semibold"
+                    onClick={uploadPdfs}
+                    disabled={selectedPdfFiles.length === 0}
+                  >
+                    <i className="bi bi-cloud-arrow-up me-1"></i> Upload PDF(s)
+                  </button>
+                </div>
+                {selectedPdfFiles.length > 0 && (
+                  <div className="text-muted small mt-1">
+                    Selected: {selectedPdfFiles.map((f) => f.name).join(", ")}
+                  </div>
+                )}
+                <PdfAttachmentList
+                  pdfs={pdfsNew}
+                  folder="pdfs"
+                  title="Attached PDFs"
+                  onRemove={removePdf}
+                />
               </div>
             </div>
           </div>

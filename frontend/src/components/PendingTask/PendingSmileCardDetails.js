@@ -5,6 +5,7 @@ import axios from "axios";
 import { toast } from "react-toastify";
 import moment from "moment"
 import TrendGraphModal from "./../TrendGraphModal";
+import PdfAttachmentList from "../common/PdfAttachmentList";
 
 const formatEntryForYMD = (val) => {
   if (!val) return "";
@@ -39,6 +40,7 @@ export default function PendingSmileCardDetails({ list, entryFor, checkItems, on
     criterion,
     action,
     images,
+    pdfs,
     _id,
     pS,
     dailyStatus,
@@ -281,6 +283,7 @@ export default function PendingSmileCardDetails({ list, entryFor, checkItems, on
             style={{ width: image === null || image === undefined ? "20vW" : "58.33vw", height: "auto" }}
           ></img>
           <div>{image}</div>
+          <PdfAttachmentList pdfs={pdfs} folder="pdfs" title="Reference PDFs" />
         </div>
 
         <div className="col-sm-5 bg-secondary">

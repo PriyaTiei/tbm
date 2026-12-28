@@ -29,9 +29,14 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
     status,
     beforeImage,
     afterImage,
+    beforePdfs,
+    afterPdfs,
     _id,
     pS,
   } = item;
+  const totalPdfCount =
+    (Array.isArray(beforePdfs) ? beforePdfs.length : 0) +
+    (Array.isArray(afterPdfs) ? afterPdfs.length : 0);
 
   const workDetail = checkItem ? checkItem.workDetail || "" : "";
 
@@ -507,11 +512,11 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
             className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 px-1.5 py-0.5 rounded shadow-xs"
             style={{ fontSize: "0.68rem", fontWeight: 500, lineHeight: 1.15 }}
             onClick={() => setShowModalImage(true)}
-            title="View Defect Photos (Before/After)"
+            title="View Defect Photos & PDFs (Before/After)"
           >
-            <i className="bi bi-image" style={{ fontSize: "0.7rem" }}></i>
-            <span>Images</span>
-            {(beforeImage || afterImage) && (
+            <i className={totalPdfCount > 0 ? "bi bi-paperclip" : "bi bi-image"} style={{ fontSize: "0.7rem" }}></i>
+            <span>{totalPdfCount > 0 ? `Files (${totalPdfCount} PDF)` : "Images"}</span>
+            {(beforeImage || afterImage || totalPdfCount > 0) && (
               <span
                 className="badge bg-primary text-white rounded-circle p-0"
                 style={{ width: "5px", height: "5px" }}
@@ -590,6 +595,8 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
           toDateSt={toDateSt}
           beforeImage={beforeImage}
           afterImage={afterImage}
+          beforePdfs={beforePdfs}
+          afterPdfs={afterPdfs}
         />
       )}
 
@@ -621,6 +628,8 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
           setShowModal={setShowModalImage}
           beforeImageUrl={beforeImageUrl}
           afterImageUrl={afterImageUrl}
+          beforePdfs={beforePdfs}
+          afterPdfs={afterPdfs}
         />
       )}
     </tr>

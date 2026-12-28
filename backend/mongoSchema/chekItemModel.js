@@ -84,6 +84,7 @@ const checkItemSchema = new mongoose.Schema({
     type: String,
   },
   images: [{ type: String }],
+  pdfs: [{ type: String }],
   createdAt: {
     type: Date,
     default: Date.now,

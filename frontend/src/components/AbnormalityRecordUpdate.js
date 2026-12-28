@@ -6,6 +6,7 @@ import axios from "axios";
 import { useDispatch, useSelector } from "react-redux";
 import { getAbnormality } from "../redux/abnormality/abnormalityActions";
 import { toast } from "react-toastify";
+import PdfAttachmentList, { parseFileList, validatePdfFiles } from "./common/PdfAttachmentList";
 
 function ModalForm(props) {
   const {
@@ -24,6 +25,8 @@ function ModalForm(props) {
     status,
     fromDateSt,
     toDateSt,
+    beforePdfs,
+    afterPdfs,
   } = props;
 
   const dispatch = useDispatch();
@@ -41,6 +44,9 @@ function ModalForm(props) {
   // Simplified image state
   const [beforeImage, setBeforeImage] = useState(null);
   const [afterImage, setAfterImage] = useState(null);
+  const [afterPdfFiles, setAfterPdfFiles] = useState([]);
+  const [existingBeforePdfs, setExistingBeforePdfs] = useState(() => parseFileList(beforePdfs));
+  const [existingAfterPdfs, setExistingAfterPdfs] = useState(() => parseFileList(afterPdfs));
   const [isUploading, setIsUploading] = useState(false);
 
   const handleClose = () => {
@@ -53,7 +59,37 @@ function ModalForm(props) {
     setStatusM(status || "");
     setBeforeImage(null);
     setAfterImage(null);
+    setAfterPdfFiles([]);
+    setExistingBeforePdfs(parseFileList(beforePdfs));
+    setExistingAfterPdfs(parseFileList(afterPdfs));
     setShowModal(false);
+  };
+
+  const handleRemoveExistingPdf = (type, filename) => {
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/abnormality/removePdf`,
+        { _id: id, type, filename }
+      )
+      .then((res) => {
+        if (type === "before") {
+          setExistingBeforePdfs(
+            Array.isArray(res?.data?.beforePdfs)
+              ? res.data.beforePdfs
+              : existingBeforePdfs.filter((f) => f !== filename)
+          );
+        } else {
+          setExistingAfterPdfs(
+            Array.isArray(res?.data?.afterPdfs)
+              ? res.data.afterPdfs
+              : existingAfterPdfs.filter((f) => f !== filename)
+          );
+        }
+        toast.success("PDF removed");
+      })
+      .catch((err) => {
+        toast.error(err?.response?.data?.message || "Failed to remove PDF");
+      });
   };
 
   const options = [
@@ -232,6 +268,7 @@ function ModalForm(props) {
   try {
     let beforeImageFilename = null;
     let afterImageFilename = null;
+    let mergedAfterPdfs = existingAfterPdfs;
 
     // 1. Upload images FIRST if selected
     if (beforeImage || afterImage) {
@@ -262,6 +299,21 @@ function ModalForm(props) {
       }
     }
 
+    // 1b. Upload After PDF(s) if selected
+    if (afterPdfFiles.length > 0) {
+      const pdfFormData = new FormData();
+      pdfFormData.append("_id", id);
+      afterPdfFiles.forEach((file) => pdfFormData.append("afterPdfs", file));
+      const pdfRes = await axios.post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/abnormality/uploadPdf`,
+        pdfFormData
+      );
+      if (Array.isArray(pdfRes?.data?.afterPdfs)) {
+        mergedAfterPdfs = pdfRes.data.afterPdfs;
+        setExistingAfterPdfs(mergedAfterPdfs);
+      }
+    }
+
     // 2. Prepare update data - base fields
     const updateData = {
       _id: id,
@@ -275,6 +327,7 @@ function ModalForm(props) {
       pic: picM,
       spare: spareM,
       status: statusM,
+      afterPdfs: mergedAfterPdfs,
     };
 
     // 3. ✅ ONLY add image fields if new images were uploaded
@@ -429,6 +482,46 @@ function ModalForm(props) {
               {afterImage && (
                 <small className="text-success">Selected: {afterImage.name}</small>
               )}
+            </div>
+
+            <div className="mb-3">
+              <label className="form-label">
+                <i className="bi bi-file-earmark-pdf-fill text-danger me-1"></i>
+                After PDF(s) (Multiple, max 10 MB each)
+              </label>
+              <input
+                className="form-control"
+                type="file"
+                accept=".pdf,application/pdf"
+                multiple
+                onChange={(e) => {
+                  const check = validatePdfFiles(e.target.files);
+                  if (!check.valid) {
+                    toast.error(check.error);
+                    e.target.value = "";
+                    setAfterPdfFiles([]);
+                    return;
+                  }
+                  setAfterPdfFiles(check.files);
+                }}
+              />
+              {afterPdfFiles.length > 0 && (
+                <small className="text-success d-block mt-1">
+                  Selected: {afterPdfFiles.map((f) => f.name).join(", ")}
+                </small>
+              )}
+              <PdfAttachmentList
+                pdfs={existingBeforePdfs}
+                folder="abnormalityPdf"
+                title="Before PDFs"
+                onRemove={(filename) => handleRemoveExistingPdf("before", filename)}
+              />
+              <PdfAttachmentList
+                pdfs={existingAfterPdfs}
+                folder="abnormalityPdf"
+                title="After PDFs"
+                onRemove={(filename) => handleRemoveExistingPdf("after", filename)}
+              />
             </div>
 
             <div className="d-flex justify-content-end">
