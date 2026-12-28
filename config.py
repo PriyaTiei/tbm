@@ -10,8 +10,10 @@ from_email = "pankaj.jogi@tiei.toyota-industries.com"
 server_url = "http://10.82.126.73:5071"
 tnga_server_url = "http://10.82.126.73:5071"
 gd_server_url = 'http://10.82.126.73:5050'
+utility_server_url = "http://10.82.126.73:5082"
 
-production_to_email =  "yousuf@tiei.toyota-industries.com, benjamindavid.s@tiei.toyota-industries.com"
-maintainance_to_email =  "yousuf@tiei.toyota-industries.com, benjamindavid.s@tiei.toyota-industries.com"
+production_to_email = "yousuf@tiei.toyota-industries.com, benjamindavid.s@tiei.toyota-industries.com, priyanka.k@tiei.toyota-industries.com"
+maintainance_to_email = "yousuf@tiei.toyota-industries.com, benjamindavid.s@tiei.toyota-industries.com, priyanka.k@tiei.toyota-industries.com"
+utility_to_email = production_to_email
 # production_to_email =  "yousuf@tiei.toyota-industries.com"
 # maintainance_to_email =  "yousuf@tiei.toyota-industries.com"
