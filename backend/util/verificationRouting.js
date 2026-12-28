@@ -87,9 +87,10 @@ const resolveStageVisibility = ({
   const pic1Id = normalizeId(checkItem?.[pic1Key] || entry?.[pic1Key]);
   const cardPic2Id = normalizeId(checkItem?.[pic2Key] || entry?.[pic2Key]);
   const pic1User = pic1Id && usersById ? usersById.get(pic1Id) || null : null;
+  // PIC 1's own login backupUser takes priority so PIC 1 controls leave handover directly
   const effectivePic2Id =
-    cardPic2Id ||
     normalizeId(pic1User?.backupUser) ||
+    cardPic2Id ||
     null;
   const pic2User =
     effectivePic2Id && usersById ? usersById.get(effectivePic2Id) || null : null;

@@ -184,13 +184,12 @@ exports.getApprovers = catchAsyncError(async (req, res, next) => {
 exports.updateUserLeave = catchAsyncError(async (req, res, next) => {
   const targetUserId = normalizeId(req.params.id);
   const actorId = normalizeId(req.user?._id);
-  const isAdmin = Number(req.user?.level || 0) >= 100 || String(req.user?.role || "").toLowerCase() === "admin";
 
   if (!targetUserId) {
     return next(new ErrorHandler("Valid user id is required", 400));
   }
-  if (!isAdmin && actorId !== targetUserId) {
-    return next(new ErrorHandler("You can only update your own leave status", 403));
+  if (!actorId || actorId !== targetUserId) {
+    return next(new ErrorHandler("Only PIC 1 can update their own leave and PIC 2 backup", 403));
   }
 
   const { isOnLeave, leaveFrom, leaveTo, backupUser } = req.body || {};
@@ -202,8 +201,11 @@ exports.updateUserLeave = catchAsyncError(async (req, res, next) => {
   if (parsedFrom && parsedTo && parsedFrom.getTime() > parsedTo.getTime()) {
     return next(new ErrorHandler("Leave 'From' date cannot be after 'To' date", 400));
   }
+  if (enabled && !parsedBackup) {
+    return next(new ErrorHandler("Please select PIC 2 (Backup) when marking On Leave", 400));
+  }
   if (parsedBackup && parsedBackup === targetUserId) {
-    return next(new ErrorHandler("Backup user cannot be the same as the user on leave", 400));
+    return next(new ErrorHandler("PIC 2 (Backup) cannot be the same as PIC 1", 400));
   }
 
   const targetUser = await UserModel.findById(targetUserId);

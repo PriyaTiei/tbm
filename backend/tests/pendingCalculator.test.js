@@ -2582,33 +2582,33 @@ async function runTests() {
   assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow }).visible, false);
   assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow }).visible, false);
 
-  // (b) Auto-escalation after 2+ days -> visible to PIC 2 too with routeReason="escalated"
+  // (b) Auto-escalation after 2+ days -> visible to PIC 1's chosen backup (gl_3) with routeReason="escalated"
   const overdueEntry = { entryFor: "2026-12-25", glPic1: "gl_1", glPic2: "gl_2", dailystatus: { checkedAt: "2026-12-25T06:00:00.000Z" } };
-  const escForPic2 = resolveStageVisibility({ role: "gl", entry: overdueEntry, checkItem: overdueEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow, escalationDays: 2 });
-  assert.strictEqual(escForPic2.visible, true);
-  assert.strictEqual(escForPic2.routeReason, "escalated");
-  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: overdueEntry, checkItem: overdueEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow, escalationDays: 2 }).visible, false);
+  const escForBackup = resolveStageVisibility({ role: "gl", entry: overdueEntry, checkItem: overdueEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow, escalationDays: 2 });
+  assert.strictEqual(escForBackup.visible, true);
+  assert.strictEqual(escForBackup.routeReason, "escalated");
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: overdueEntry, checkItem: overdueEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow, escalationDays: 2 }).visible, false);
 
-  // (c) PIC 1 on leave within date range -> routes to card PIC 2 (gl_2), not gl_3
+  // (c) PIC 1 on leave within date range -> PIC 1's own login backupUser (gl_3) takes priority over legacy card glPic2
   picUsers[0].isOnLeave = true;
   picUsers[0].leaveFrom = new Date("2026-12-27T00:00:00.000Z");
   picUsers[0].leaveTo = new Date("2026-12-29T00:00:00.000Z");
   assert.strictEqual(isUserOnLeave(picUsers[0], testNow), true);
   assert.strictEqual(isUserOnLeave(picUsers[0], new Date("2026-12-30T10:00:00.000Z")), false);
 
-  const leaveForPic2 = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow });
-  assert.strictEqual(leaveForPic2.visible, true);
-  assert.strictEqual(leaveForPic2.routeReason, "backup_leave");
+  const leaveForBackup = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow });
+  assert.strictEqual(leaveForBackup.visible, true);
+  assert.strictEqual(leaveForBackup.routeReason, "backup_leave");
   const leaveForPic1 = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_1", usersById: picUsersMap, now: testNow });
   assert.strictEqual(leaveForPic1.visible, true);
   assert.strictEqual(leaveForPic1.routeReason, "pic1_on_leave");
-  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow }).visible, false);
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow }).visible, false);
 
-  // (d) Card without glPic2 falls back to user-level backupUser (gl_3)
-  const noCardPic2 = { entryFor: "2026-12-28", glPic1: "gl_1", glPic2: null, dailystatus: { checkedAt: "2026-12-28T06:00:00.000Z" } };
-  const userBackupVis = resolveStageVisibility({ role: "gl", entry: noCardPic2, checkItem: noCardPic2, viewerId: "gl_3", usersById: picUsersMap, now: testNow });
-  assert.strictEqual(userBackupVis.visible, true);
-  assert.strictEqual(userBackupVis.routeReason, "backup_leave");
+  // (d) When user-level backupUser is null, legacy card glPic2 still routes cleanly
+  picUsers[0].backupUser = null;
+  const cardBackupVis = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow });
+  assert.strictEqual(cardBackupVis.visible, true);
+  assert.strictEqual(cardBackupVis.routeReason, "backup_leave");
 
   // (e) Both PIC 1 and PIC 2 on leave -> fallback to other active GL (gl_3)
   picUsers[1].isOnLeave = true;
@@ -2670,19 +2670,46 @@ async function runTests() {
   assert.strictEqual(glApproversRes.body.approvers.length, 3);
   assert.strictEqual(glApproversRes.body.approvers[0].password, undefined);
 
-  // Non-admin cannot modify someone else's leave
+  // Another user (even Admin) cannot modify PIC 1's leave/PIC 2 — only PIC 1's own login can
   let forbidErr = null;
   try {
     await makeCall(userCtrl23.updateUserLeave, {
       params: { id: "gl_1" },
       user: { _id: "gl_2", role: "gl", level: 30 },
-      body: { isOnLeave: true },
+      body: { isOnLeave: true, backupUser: "gl_3" },
     });
   } catch (err) {
     forbidErr = err;
   }
   assert.ok(forbidErr);
   assert.strictEqual(forbidErr.statusCode, 403);
+
+  let adminForbidErr = null;
+  try {
+    await makeCall(userCtrl23.updateUserLeave, {
+      params: { id: "gl_1" },
+      user: { _id: "admin_1", role: "admin", level: 100 },
+      body: { isOnLeave: true, backupUser: "gl_3" },
+    });
+  } catch (err) {
+    adminForbidErr = err;
+  }
+  assert.ok(adminForbidErr);
+  assert.strictEqual(adminForbidErr.statusCode, 403);
+
+  // Marking On Leave without selecting PIC 2 is rejected
+  let missingBackupErr = null;
+  try {
+    await makeCall(userCtrl23.updateUserLeave, {
+      params: { id: "gl_1" },
+      user: { _id: "gl_1", role: "gl", level: 30 },
+      body: { isOnLeave: true },
+    });
+  } catch (err) {
+    missingBackupErr = err;
+  }
+  assert.ok(missingBackupErr);
+  assert.strictEqual(missingBackupErr.statusCode, 400);
 
   // Self cannot pick self as backup
   let selfBackupErr = null;

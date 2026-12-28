@@ -67,7 +67,6 @@ function SmileCardAdd() {
   const [glVerify, setGlVerify] = useState(false);
   const [amVerify, setAmVerify] = useState(false);
   const [glPic1, setGlPic1] = useState("");
-  const [glPic2, setGlPic2] = useState("");
   const [glApprovers, setGlApprovers] = useState([]);
 
   useEffect(() => {
@@ -273,10 +272,6 @@ function SmileCardAdd() {
     console.log(labelUnits)
     if (cycleNew) {
       e.preventDefault();
-      if (glVerify && glPic1 && glPic2 && glPic1 === glPic2) {
-        toast.error("GL PIC 1 and GL PIC 2 cannot be the same person");
-        return;
-      }
       const formData = new FormData();
 
       let labelUnitss = labelUnits.filter((item) =>
@@ -302,7 +297,6 @@ function SmileCardAdd() {
       formData.append("glVerify", glVerify);
       formData.append("amVerify", amVerify);
       formData.append("glPic1", glVerify ? glPic1 : "");
-      formData.append("glPic2", glVerify ? glPic2 : "");
       formData.append("categoryCtrl", categoryCtrlNew);
       formData.append("commonItem", commonItemNew);
       formData.append("entryDate", new Date(Date.now()));
@@ -772,7 +766,6 @@ function SmileCardAdd() {
                         setGlVerify(enabled);
                         if (!enabled) {
                           setGlPic1("");
-                          setGlPic2("");
                         }
                       }}
                     >
@@ -780,43 +773,20 @@ function SmileCardAdd() {
                       <option value={true}>Required</option>
                     </select>
                     {glVerify && (
-                      <div className="mt-2 d-flex flex-column gap-2">
-                        <div>
-                          <label className="tbm-label small mb-1">GL PIC 1</label>
-                          <select
-                            className="form-select tbm-select"
-                            value={glPic1}
-                            onChange={(e) => {
-                              const nextPic1 = e.target.value;
-                              setGlPic1(nextPic1);
-                              if (nextPic1 && nextPic1 === glPic2) setGlPic2("");
-                            }}
-                          >
-                            <option value="">All GLs (Unassigned)</option>
-                            {glApprovers.map((u) => (
-                              <option key={u._id} value={u._id}>
-                                {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="tbm-label small mb-1">GL PIC 2 (Backup)</label>
-                          <select
-                            className="form-select tbm-select"
-                            value={glPic2}
-                            onChange={(e) => setGlPic2(e.target.value)}
-                          >
-                            <option value="">None (Use user default backup)</option>
-                            {glApprovers
-                              .filter((u) => String(u._id) !== String(glPic1))
-                              .map((u) => (
-                                <option key={u._id} value={u._id}>
-                                  {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                                </option>
-                              ))}
-                          </select>
-                        </div>
+                      <div className="mt-2">
+                        <label className="tbm-label small mb-1">GL Name (PIC 1)</label>
+                        <select
+                          className="form-select tbm-select"
+                          value={glPic1}
+                          onChange={(e) => setGlPic1(e.target.value)}
+                        >
+                          <option value="">All GLs (Unassigned)</option>
+                          {glApprovers.map((u) => (
+                            <option key={u._id} value={u._id}>
+                              {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     )}
                   </div>

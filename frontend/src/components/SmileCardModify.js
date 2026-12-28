@@ -113,7 +113,6 @@ function SmileCardDetails({ list, image, setImage }) {
     glVerify,
     amVerify,
     glPic1,
-    glPic2,
   } = list;
 
   const extractUserId = (val) => {
@@ -139,7 +138,6 @@ function SmileCardDetails({ list, image, setImage }) {
   const [glVerifys, setVerifGL] = useState(glVerify ? glVerify : false);
   const [amVerifys, setVerifAM] = useState(amVerify ? amVerify : false);
   const [glPic1New, setGlPic1New] = useState(extractUserId(glPic1));
-  const [glPic2New, setGlPic2New] = useState(extractUserId(glPic2));
   const [glApprovers, setGlApprovers] = useState([]);
 
   useEffect(() => {
@@ -376,11 +374,6 @@ function SmileCardDetails({ list, image, setImage }) {
     console.log(labelUnits)
     if (cycleNew) {
       e.preventDefault();
-      const isGlReq = glVerifys === true || String(glVerifys) === "true";
-      if (isGlReq && glPic1New && glPic2New && glPic1New === glPic2New) {
-        toast.error("GL PIC 1 and GL PIC 2 cannot be the same person");
-        return;
-      }
       const formData = new FormData();
 
       let labelUnitss = labelUnits.filter((item) =>
@@ -427,7 +420,6 @@ function SmileCardDetails({ list, image, setImage }) {
       formData.append("amVerify", amVerifys);
       const isGlReqSubmit = glVerifys === true || String(glVerifys) === "true";
       formData.append("glPic1", isGlReqSubmit ? glPic1New : "");
-      formData.append("glPic2", isGlReqSubmit ? glPic2New : "");
 
       axios
         .post(
@@ -921,7 +913,6 @@ function SmileCardDetails({ list, image, setImage }) {
                   setVerifGL(val);
                   if (String(val) !== "true") {
                     setGlPic1New("");
-                    setGlPic2New("");
                   }
                 }}
               >
@@ -932,52 +923,25 @@ function SmileCardDetails({ list, image, setImage }) {
           </div>
         </li>
         {(glVerifys === true || String(glVerifys) === "true") && (
-          <>
-            <li>
-              <div className="d-flex">
-                <div className="firstCol">GL PIC 1</div>
-                <div className="secondCol">
-                  <select
-                    className="form-control"
-                    value={glPic1New}
-                    onChange={(e) => {
-                      const nextPic1 = e.target.value;
-                      setGlPic1New(nextPic1);
-                      if (nextPic1 && nextPic1 === glPic2New) setGlPic2New("");
-                    }}
-                  >
-                    <option value="">All GLs (Unassigned)</option>
-                    {glApprovers.map((u) => (
-                      <option key={u._id} value={u._id}>
-                        {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+          <li>
+            <div className="d-flex">
+              <div className="firstCol">GL Name (PIC 1)</div>
+              <div className="secondCol">
+                <select
+                  className="form-control"
+                  value={glPic1New}
+                  onChange={(e) => setGlPic1New(e.target.value)}
+                >
+                  <option value="">All GLs (Unassigned)</option>
+                  {glApprovers.map((u) => (
+                    <option key={u._id} value={u._id}>
+                      {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
-            </li>
-            <li>
-              <div className="d-flex">
-                <div className="firstCol">GL PIC 2 (Backup)</div>
-                <div className="secondCol">
-                  <select
-                    className="form-control"
-                    value={glPic2New}
-                    onChange={(e) => setGlPic2New(e.target.value)}
-                  >
-                    <option value="">None (Use user default backup)</option>
-                    {glApprovers
-                      .filter((u) => String(u._id) !== String(glPic1New))
-                      .map((u) => (
-                        <option key={u._id} value={u._id}>
-                          {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
-            </li>
-          </>
+            </div>
+          </li>
         )}
         <li>
           <div className="d-flex">
