@@ -114,8 +114,6 @@ function SmileCardDetails({ list, image, setImage }) {
     amVerify,
     glPic1,
     glPic2,
-    amPic1,
-    amPic2,
   } = list;
 
   const extractUserId = (val) => {
@@ -142,10 +140,7 @@ function SmileCardDetails({ list, image, setImage }) {
   const [amVerifys, setVerifAM] = useState(amVerify ? amVerify : false);
   const [glPic1New, setGlPic1New] = useState(extractUserId(glPic1));
   const [glPic2New, setGlPic2New] = useState(extractUserId(glPic2));
-  const [amPic1New, setAmPic1New] = useState(extractUserId(amPic1));
-  const [amPic2New, setAmPic2New] = useState(extractUserId(amPic2));
   const [glApprovers, setGlApprovers] = useState([]);
-  const [amApprovers, setAmApprovers] = useState([]);
 
   useEffect(() => {
     const baseUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}`;
@@ -153,10 +148,6 @@ function SmileCardDetails({ list, image, setImage }) {
       .get(`${baseUrl}/user/approvers?role=gl`)
       .then((res) => setGlApprovers(res?.data?.approvers || []))
       .catch(() => setGlApprovers([]));
-    axios
-      .get(`${baseUrl}/user/approvers?role=am`)
-      .then((res) => setAmApprovers(res?.data?.approvers || []))
-      .catch(() => setAmApprovers([]));
   }, []);
   const [categoryCtrlNew, setCategoryCtrlNew] = useState(
     categoryCtrl == null ? "" : categoryCtrl
@@ -386,13 +377,8 @@ function SmileCardDetails({ list, image, setImage }) {
     if (cycleNew) {
       e.preventDefault();
       const isGlReq = glVerifys === true || String(glVerifys) === "true";
-      const isAmReq = amVerifys === true || String(amVerifys) === "true";
       if (isGlReq && glPic1New && glPic2New && glPic1New === glPic2New) {
         toast.error("GL PIC 1 and GL PIC 2 cannot be the same person");
-        return;
-      }
-      if (isAmReq && amPic1New && amPic2New && amPic1New === amPic2New) {
-        toast.error("AM PIC 1 and AM PIC 2 cannot be the same person");
         return;
       }
       const formData = new FormData();
@@ -440,11 +426,8 @@ function SmileCardDetails({ list, image, setImage }) {
       formData.append("glVerify", glVerifys);
       formData.append("amVerify", amVerifys);
       const isGlReqSubmit = glVerifys === true || String(glVerifys) === "true";
-      const isAmReqSubmit = amVerifys === true || String(amVerifys) === "true";
       formData.append("glPic1", isGlReqSubmit ? glPic1New : "");
       formData.append("glPic2", isGlReqSubmit ? glPic2New : "");
-      formData.append("amPic1", isAmReqSubmit ? amPic1New : "");
-      formData.append("amPic2", isAmReqSubmit ? amPic2New : "");
 
       axios
         .post(
@@ -1006,14 +989,7 @@ function SmileCardDetails({ list, image, setImage }) {
               <select
                 className="form-control"
                 value={amVerifys}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setVerifAM(val);
-                  if (String(val) !== "true") {
-                    setAmPic1New("");
-                    setAmPic2New("");
-                  }
-                }}
+                onChange={(e) => setVerifAM(e.target.value)}
               >
                 <option value={false}>Not Required</option>
                 <option value={true}>Required</option>
@@ -1021,54 +997,6 @@ function SmileCardDetails({ list, image, setImage }) {
             </div>
           </div>
         </li>
-        {(amVerifys === true || String(amVerifys) === "true") && (
-          <>
-            <li>
-              <div className="d-flex">
-                <div className="firstCol">AM PIC 1</div>
-                <div className="secondCol">
-                  <select
-                    className="form-control"
-                    value={amPic1New}
-                    onChange={(e) => {
-                      const nextPic1 = e.target.value;
-                      setAmPic1New(nextPic1);
-                      if (nextPic1 && nextPic1 === amPic2New) setAmPic2New("");
-                    }}
-                  >
-                    <option value="">All AMs (Unassigned)</option>
-                    {amApprovers.map((u) => (
-                      <option key={u._id} value={u._id}>
-                        {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </li>
-            <li>
-              <div className="d-flex">
-                <div className="firstCol">AM PIC 2 (Backup)</div>
-                <div className="secondCol">
-                  <select
-                    className="form-control"
-                    value={amPic2New}
-                    onChange={(e) => setAmPic2New(e.target.value)}
-                  >
-                    <option value="">None (Use user default backup)</option>
-                    {amApprovers
-                      .filter((u) => String(u._id) !== String(amPic1New))
-                      .map((u) => (
-                        <option key={u._id} value={u._id}>
-                          {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
-            </li>
-          </>
-        )}
         <li>
           <div className="d-flex">
             <div className="firstCol">
