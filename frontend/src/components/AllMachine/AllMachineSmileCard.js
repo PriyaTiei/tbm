@@ -138,6 +138,8 @@ export default function AllMachineSmileCard() {
 
   const auth = useSelector((state) => state.auth);
   const level = auth.user ? auth.user.level : 0;
+  const roleStr = String(auth.user?.role || "").trim().toLowerCase();
+  const canDeleteCard = roleStr === "am" || (roleStr !== "admin" && level >= 40 && level < 100);
 
   const counts = processData.length;
 
@@ -216,7 +218,7 @@ export default function AllMachineSmileCard() {
           </button>
         )}
 
-        {level >= 40 && (
+        {canDeleteCard && (
           <button
             className="btn btn-danger"
             onClick={deleteConfirmation}
