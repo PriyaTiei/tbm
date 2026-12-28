@@ -4,6 +4,8 @@ const {
   login,
   logout,
   getUsers,
+  getApprovers,
+  updateUserLeave,
   deleteUser,
   loginWithToken,
 } = require("../controller/userController");
@@ -17,6 +19,8 @@ const {
 userRouter.route("/login").post(login);
 userRouter.route("/tokenlogin").post(loginWithToken);
 userRouter.route("/logout").get(logout);
+userRouter.route("/approvers").get(getApprovers);
+userRouter.route("/:id/leave").put(isAuthenticated, updateUserLeave);
 
 //admin routes
 userRouter

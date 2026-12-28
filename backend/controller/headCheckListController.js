@@ -821,6 +821,12 @@ const ErrorHandler = require("../util/errorHandling");
 const mongoose = require('mongoose');
 const PendingTask = require("../mongoSchema/pendingTaskModel");
 const CardRaisedModel = require("../mongoSchema/cardRaisedModel");
+const { normalizeId } = require("../util/verificationRouting");
+
+const parseOptionalUserId = (value) => normalizeId(value);
+
+const isBooleanTrue = (value) =>
+  value === true || String(value || "").trim().toLowerCase() === "true";
 
 const IMAGE_UPLOAD_DIR = path.resolve(path.join(__dirname, "../public/images"));
 
@@ -1322,7 +1328,25 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     m_spec,
     glVerify,
     amVerify,
+    glPic1,
+    glPic2,
+    amPic1,
+    amPic2,
   } = req.body;
+
+  const parsedGlVerify = glVerify !== undefined ? isBooleanTrue(glVerify) : undefined;
+  const parsedAmVerify = amVerify !== undefined ? isBooleanTrue(amVerify) : undefined;
+  const parsedGlPic1 = glPic1 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic1)) : undefined;
+  const parsedGlPic2 = glPic2 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic2)) : undefined;
+  const parsedAmPic1 = amPic1 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic1)) : undefined;
+  const parsedAmPic2 = amPic2 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic2)) : undefined;
+
+  if (parsedGlPic1 && parsedGlPic2 && parsedGlPic1 === parsedGlPic2) {
+    return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
+  }
+  if (parsedAmPic1 && parsedAmPic2 && parsedAmPic1 === parsedAmPic2) {
+    return next(new ErrorHandler("AM PIC 1 and AM PIC 2 cannot be the same user", 400));
+  }
 
   const intD = parseScheduleIntArray(d);
   const intW = parseScheduleIntArray(w);
@@ -1371,6 +1395,10 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     m_spec: jsonMSpec,
     glVerify,
     ...(amVerify !== undefined ? { amVerify } : {}),
+    ...(parsedGlPic1 !== undefined ? { glPic1: parsedGlPic1 } : {}),
+    ...(parsedGlPic2 !== undefined ? { glPic2: parsedGlPic2 } : {}),
+    ...(parsedAmPic1 !== undefined ? { amPic1: parsedAmPic1 } : {}),
+    ...(parsedAmPic2 !== undefined ? { amPic2: parsedAmPic2 } : {}),
     updatedAt: new Date(),
   };
 
@@ -1619,8 +1647,26 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
     group,
     m_spec,
     glVerify,
-    amVerify
+    amVerify,
+    glPic1,
+    glPic2,
+    amPic1,
+    amPic2,
   } = req.body;
+
+  const insertGlVerify = isBooleanTrue(glVerify);
+  const insertAmVerify = isBooleanTrue(amVerify);
+  const insertGlPic1 = insertGlVerify ? parseOptionalUserId(glPic1) : null;
+  const insertGlPic2 = insertGlVerify ? parseOptionalUserId(glPic2) : null;
+  const insertAmPic1 = insertAmVerify ? parseOptionalUserId(amPic1) : null;
+  const insertAmPic2 = insertAmVerify ? parseOptionalUserId(amPic2) : null;
+
+  if (insertGlPic1 && insertGlPic2 && insertGlPic1 === insertGlPic2) {
+    return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
+  }
+  if (insertAmPic1 && insertAmPic2 && insertAmPic1 === insertAmPic2) {
+    return next(new ErrorHandler("AM PIC 1 and AM PIC 2 cannot be the same user", 400));
+  }
 
   const intD = parseScheduleIntArray(d);
   const intW = parseScheduleIntArray(w);
@@ -1667,6 +1713,10 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       m_spec: jsonMSpec,
       glVerify,
       ...(amVerify !== undefined ? { amVerify } : {}),
+      glPic1: insertGlPic1,
+      glPic2: insertGlPic2,
+      amPic1: insertAmPic1,
+      amPic2: insertAmPic2,
     });
     return res.status(200).json({
       success: true,

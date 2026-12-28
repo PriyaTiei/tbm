@@ -117,6 +117,10 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
         obj.glVerify = cItem.glVerify;
         obj.tlVerify = false;
         obj.amVerify = Boolean(cItem.amVerify);
+        obj.glPic1 = cItem.glPic1 || null;
+        obj.glPic2 = cItem.glPic2 || null;
+        obj.amPic1 = cItem.amPic1 || null;
+        obj.amPic2 = cItem.amPic2 || null;
         obj.m_spec = dailystatusAvailable.m_spec;
         console.log("===>> " + dailystatusAvailable._id);
         obj.dailyStatusItemId = dailystatusAvailable._id;

@@ -398,6 +398,12 @@ async function runTests() {
     loaded: true,
     exports: {},
   };
+  require.cache[require.resolve("../mongoSchema/userModel")] = {
+    id: require.resolve("../mongoSchema/userModel"),
+    filename: require.resolve("../mongoSchema/userModel"),
+    loaded: true,
+    exports: {},
+  };
   const Module = require("module");
   const origLoad = Module._load;
   Module._load = function patchedLoad(request, parent, isMain) {
@@ -2554,6 +2560,218 @@ async function runTests() {
   assert.strictEqual(csvCardLines.length, 2, "CSV export search by cardNo must match header + 1 old row");
   assert.ok(csvCardLines[1].includes("PLC & HMI Backup."));
   assert.ok(csvCardLines[1].includes("Ramesh Gowda"));
+
+  // 23. PIC 1 / PIC 2 routing, Leave delegation, and Auto-escalation
+  const {
+    isUserOnLeave,
+    resolveStageVisibility,
+  } = require("../util/verificationRouting");
+
+  const picUsers = [
+    { _id: "gl_1", name: "GL One", role: "gl", level: 30, email: "gl1@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: "gl_3", password: "secret" },
+    { _id: "gl_2", name: "GL Two", role: "gl", level: 30, email: "gl2@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: null, password: "secret" },
+    { _id: "gl_3", name: "GL Three", role: "gl", level: 30, email: "gl3@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: null, password: "secret" },
+    { _id: "am_1", name: "AM One", role: "am", level: 40, email: "am1@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: null, password: "secret" },
+  ];
+  const picUsersMap = new Map(picUsers.map((u) => [u._id, u]));
+  const testNow = new Date("2026-12-28T10:00:00.000Z");
+
+  // (a) Active PIC 1, fresh item -> visible ONLY to gl_1
+  const freshEntry = { entryFor: "2026-12-28", glPic1: "gl_1", glPic2: "gl_2", dailystatus: { checkedAt: "2026-12-28T06:00:00.000Z" } };
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_1", usersById: picUsersMap, now: testNow }).visible, true);
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow }).visible, false);
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow }).visible, false);
+
+  // (b) Auto-escalation after 2+ days -> visible to PIC 2 too with routeReason="escalated"
+  const overdueEntry = { entryFor: "2026-12-25", glPic1: "gl_1", glPic2: "gl_2", dailystatus: { checkedAt: "2026-12-25T06:00:00.000Z" } };
+  const escForPic2 = resolveStageVisibility({ role: "gl", entry: overdueEntry, checkItem: overdueEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow, escalationDays: 2 });
+  assert.strictEqual(escForPic2.visible, true);
+  assert.strictEqual(escForPic2.routeReason, "escalated");
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: overdueEntry, checkItem: overdueEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow, escalationDays: 2 }).visible, false);
+
+  // (c) PIC 1 on leave within date range -> routes to card PIC 2 (gl_2), not gl_3
+  picUsers[0].isOnLeave = true;
+  picUsers[0].leaveFrom = new Date("2026-12-27T00:00:00.000Z");
+  picUsers[0].leaveTo = new Date("2026-12-29T00:00:00.000Z");
+  assert.strictEqual(isUserOnLeave(picUsers[0], testNow), true);
+  assert.strictEqual(isUserOnLeave(picUsers[0], new Date("2026-12-30T10:00:00.000Z")), false);
+
+  const leaveForPic2 = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow });
+  assert.strictEqual(leaveForPic2.visible, true);
+  assert.strictEqual(leaveForPic2.routeReason, "backup_leave");
+  const leaveForPic1 = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_1", usersById: picUsersMap, now: testNow });
+  assert.strictEqual(leaveForPic1.visible, true);
+  assert.strictEqual(leaveForPic1.routeReason, "pic1_on_leave");
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow }).visible, false);
+
+  // (d) Card without glPic2 falls back to user-level backupUser (gl_3)
+  const noCardPic2 = { entryFor: "2026-12-28", glPic1: "gl_1", glPic2: null, dailystatus: { checkedAt: "2026-12-28T06:00:00.000Z" } };
+  const userBackupVis = resolveStageVisibility({ role: "gl", entry: noCardPic2, checkItem: noCardPic2, viewerId: "gl_3", usersById: picUsersMap, now: testNow });
+  assert.strictEqual(userBackupVis.visible, true);
+  assert.strictEqual(userBackupVis.routeReason, "backup_leave");
+
+  // (e) Both PIC 1 and PIC 2 on leave -> fallback to other active GL (gl_3)
+  picUsers[1].isOnLeave = true;
+  const bothLeaveFallback = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow });
+  assert.strictEqual(bothLeaveFallback.visible, true);
+  assert.strictEqual(bothLeaveFallback.routeReason, "escalated_no_backup");
+
+  // (f) Unassigned legacy card -> visible to everyone in role
+  const unassignedEntry = { entryFor: "2026-12-28", glPic1: null, glPic2: null };
+  assert.strictEqual(resolveStageVisibility({ role: "gl", entry: unassignedEntry, checkItem: unassignedEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow }).routeReason, "unassigned");
+
+  // (g) userController.getApprovers omits password & filters role, updateUserLeave enforces permissions
+  const mockUsers23 = picUsers.map((u) => ({
+    ...u,
+    async save() { return this; },
+  }));
+  require.cache[require.resolve("../mongoSchema/userModel")].exports = {
+    find(query = {}) {
+      const matched = mockUsers23.filter((u) => {
+        if (!query.$or) return true;
+        return query.$or.some((cond) => {
+          if (cond.role === "gl") return u.role === "gl";
+          if (cond.role === "am") return u.role === "am";
+          if (cond.role?.$in) return cond.role.$in.includes(u.role);
+          return false;
+        });
+      });
+      return {
+        select() {
+          return {
+            lean: async () => matched,
+            sort() {
+              return { lean: async () => matched };
+            },
+          };
+        },
+      };
+    },
+    async findById(id) {
+      return mockUsers23.find((u) => String(u._id) === String(id)) || null;
+    },
+  };
+  delete require.cache[require.resolve("../controller/userController")];
+  let userCtrl23;
+  const origLoad23 = Module._load;
+  Module._load = function patchedLoad23(request) {
+    if (request === "jsonwebtoken") return { sign: () => "tok", verify: () => ({ id: "1" }) };
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad23.apply(this, arguments);
+  };
+  try {
+    userCtrl23 = require("../controller/userController");
+  } finally {
+    Module._load = origLoad23;
+  }
+
+  const glApproversRes = await makeCall(userCtrl23.getApprovers, { query: { role: "gl" } });
+  assert.strictEqual(glApproversRes.statusCode, 200);
+  assert.strictEqual(glApproversRes.body.approvers.length, 3);
+  assert.strictEqual(glApproversRes.body.approvers[0].password, undefined);
+
+  // Non-admin cannot modify someone else's leave
+  let forbidErr = null;
+  try {
+    await makeCall(userCtrl23.updateUserLeave, {
+      params: { id: "gl_1" },
+      user: { _id: "gl_2", role: "gl", level: 30 },
+      body: { isOnLeave: true },
+    });
+  } catch (err) {
+    forbidErr = err;
+  }
+  assert.ok(forbidErr);
+  assert.strictEqual(forbidErr.statusCode, 403);
+
+  // Self cannot pick self as backup
+  let selfBackupErr = null;
+  try {
+    await makeCall(userCtrl23.updateUserLeave, {
+      params: { id: "gl_1" },
+      user: { _id: "gl_1", role: "gl", level: 30 },
+      body: { isOnLeave: true, backupUser: "gl_1" },
+    });
+  } catch (err) {
+    selfBackupErr = err;
+  }
+  assert.ok(selfBackupErr);
+  assert.strictEqual(selfBackupErr.statusCode, 400);
+
+  // Self update succeeds
+  const selfLeaveRes = await makeCall(userCtrl23.updateUserLeave, {
+    params: { id: "gl_1" },
+    user: { _id: "gl_1", role: "gl", level: 30 },
+    body: { isOnLeave: true, leaveFrom: "2026-12-28", leaveTo: "2026-12-30", backupUser: "gl_2" },
+  });
+  assert.strictEqual(selfLeaveRes.statusCode, 200);
+  assert.strictEqual(selfLeaveRes.body.user.isOnLeave, true);
+  assert.strictEqual(selfLeaveRes.body.user.backupUser, "gl_2");
+
+  // (h) reportsController.glVerifyItems filters strictly by viewerId using live user leave state
+  const picItems23 = [
+    { _id: "pic_ci_1", line: "UTILITY", processNo: "OP1", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], glVerify: true, amVerify: false, glPic1: "gl_1", glPic2: "gl_2" },
+  ];
+  const picDsv23 = [
+    { _id: "pic_dsv_1", dailyStatusItemId: "pic_ds_1", checkItem: "pic_ci_1", entryFor: "2026-12-28", result: "OK", pS: "P", glVerify: true, amVerify: false, glPic1: "gl_1", glPic2: "gl_2" },
+  ];
+  const picDs23 = [
+    { _id: "pic_ds_1", checkItem: "pic_ci_1", entryFor: "2026-12-28", result: "OK", pS: "P", gl: false, am: false, checkedAt: "2026-12-28T06:00:00.000Z" },
+  ];
+  // Reset leave state: gl_1 active -> ONLY gl_1 sees pic_dsv_1
+  mockUsers23[0].isOnLeave = false;
+  mockUsers23[1].isOnLeave = false;
+  require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = {
+    find() {
+      const chain = {
+        select: () => ({ lean: async () => picItems23 }),
+        find: () => chain,
+        skip: () => chain,
+        limit: () => chain,
+        then: (resolve, reject) => Promise.resolve(picItems23).then(resolve, reject),
+      };
+      return chain;
+    },
+    aggregate: async () => picItems23,
+  };
+  require.cache[require.resolve("../mongoSchema/dailyStatusVerificationModel")].exports = {
+    async aggregate() {
+      return picDsv23.map((v) => ({
+        ...v,
+        item: picItems23.filter((c) => c._id === v.checkItem),
+        dailystatus: picDs23.find((d) => d._id === v.dailyStatusItemId),
+      }));
+    },
+  };
+  delete require.cache[require.resolve("../controller/reportsController")];
+  let repCtrl23;
+  const origLoad23b = Module._load;
+  Module._load = function patchedLoad23b(request) {
+    if (request === "mongoose") return { Types: { ObjectId: (v) => v } };
+    return origLoad23b.apply(this, arguments);
+  };
+  try {
+    repCtrl23 = require("../controller/reportsController");
+  } finally {
+    Module._load = origLoad23b;
+  }
+
+  const qGl1Active = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_1" } });
+  const qGl2Active = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_2" } });
+  const qGl3Active = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_3" } });
+  assert.strictEqual(qGl1Active.body.glList.length, 1);
+  assert.strictEqual(qGl2Active.body.glList.length, 0);
+  assert.strictEqual(qGl3Active.body.glList.length, 0);
+
+  // Now gl_1 goes on leave -> gl_2 sees it as backup_leave, gl_3 still does NOT see it
+  mockUsers23[0].isOnLeave = true;
+  mockUsers23[0].leaveFrom = null;
+  mockUsers23[0].leaveTo = null;
+  const qGl2Leave = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_2" } });
+  const qGl3Leave = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_3" } });
+  assert.strictEqual(qGl2Leave.body.glList.length, 1);
+  assert.strictEqual(qGl2Leave.body.glList[0].routeReason, "backup_leave");
+  assert.strictEqual(qGl3Leave.body.glList.length, 0);
 
   console.log("All pendingCalculator, controller, dailyStatus & reports tests passed!");
 }
