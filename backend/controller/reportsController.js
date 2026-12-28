@@ -1351,7 +1351,7 @@ const fetchRoleVerifyItems = async (req, role) => {
     const query = UserModel.find({});
     const userDocs =
       query && typeof query.select === "function"
-        ? await query.select("_id name email role level isOnLeave leaveFrom leaveTo backupUser").lean()
+        ? await query.select("_id name email role level").lean()
         : await query;
     if (Array.isArray(userDocs)) {
       userDocs.forEach((u) => {
@@ -1360,7 +1360,6 @@ const fetchRoleVerifyItems = async (req, role) => {
     }
   }
 
-  const now = new Date();
   const filteredList = [];
 
   for (const entry of rawList) {
@@ -1391,7 +1390,6 @@ const fetchRoleVerifyItems = async (req, role) => {
       checkItem: ci,
       viewerId,
       usersById,
-      now,
     });
 
     if (!visibility.visible) continue;
@@ -1401,8 +1399,6 @@ const fetchRoleVerifyItems = async (req, role) => {
     entry.assignedPic1Name = visibility.assignedPic1Name;
     entry.assignedPic2Name = visibility.assignedPic2Name;
     entry.routeReason = visibility.routeReason;
-    entry.pic1OnLeave = visibility.pic1OnLeave;
-    entry.escalated = visibility.escalated;
     filteredList.push(entry);
   }
 

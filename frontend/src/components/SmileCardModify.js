@@ -6,6 +6,7 @@ import Select from "react-select";
 // import FlavorForm from "./MultipleOptions";
 import { toast } from "react-toastify";
 import { useSelector } from "react-redux";
+import { useCookies } from "react-cookie";
 import DatePicker from "react-date-picker";
 import { Button, Col, Form, Row } from "react-bootstrap";
 import { UTILITY_MASTER_MAP, FACILITY_MASTER_MAP, getActivePlantInfo } from "../config/plantEquipmentMaster";
@@ -31,7 +32,9 @@ function SmileCardDetails({ list, image, setImage }) {
   const [selectedFile, setSelectedFile] = useState("");
   const fileInputRef = useRef(null);
 
+  const [cookies] = useCookies(["token"]);
   const auth = useSelector((state) => state.auth);
+  const authToken = auth.token || cookies.token || "";
   const { machineData } = useSelector((state) => state.machines);
 
   const { isUtility, isFacility, isUtilityOrFacility, masterMap } = getActivePlantInfo();
@@ -113,6 +116,7 @@ function SmileCardDetails({ list, image, setImage }) {
     glVerify,
     amVerify,
     glPic1,
+    glPic2,
   } = list;
 
   const extractUserId = (val) => {
@@ -138,7 +142,17 @@ function SmileCardDetails({ list, image, setImage }) {
   const [glVerifys, setVerifGL] = useState(glVerify ? glVerify : false);
   const [amVerifys, setVerifAM] = useState(amVerify ? amVerify : false);
   const [glPic1New, setGlPic1New] = useState(extractUserId(glPic1));
+  const [glPic2New, setGlPic2New] = useState(extractUserId(glPic2));
   const [glApprovers, setGlApprovers] = useState([]);
+
+  const savedGlPic1Id = extractUserId(glPic1);
+  const isGlPic1User = Boolean(
+    auth.user?._id && savedGlPic1Id && String(auth.user._id) === savedGlPic1Id
+  );
+
+  useEffect(() => {
+    setGlPic2New(extractUserId(glPic2));
+  }, [_id, glPic2]);
 
   useEffect(() => {
     const baseUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}`;
@@ -420,11 +434,17 @@ function SmileCardDetails({ list, image, setImage }) {
       formData.append("amVerify", amVerifys);
       const isGlReqSubmit = glVerifys === true || String(glVerifys) === "true";
       formData.append("glPic1", isGlReqSubmit ? glPic1New : "");
+      if (isGlPic1User) {
+        formData.append("glPic2", isGlReqSubmit ? glPic2New : "");
+      }
 
       axios
         .post(
           `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/saveData`,
-          formData
+          formData,
+          authToken
+            ? { headers: { Authorization: `Bearer ${authToken}` } }
+            : undefined
         )
         .then((result) => {
           toast.success(`Data uploaded successfully`);
@@ -913,6 +933,7 @@ function SmileCardDetails({ list, image, setImage }) {
                   setVerifGL(val);
                   if (String(val) !== "true") {
                     setGlPic1New("");
+                    setGlPic2New("");
                   }
                 }}
               >
@@ -935,9 +956,32 @@ function SmileCardDetails({ list, image, setImage }) {
                   <option value="">All GLs (Unassigned)</option>
                   {glApprovers.map((u) => (
                     <option key={u._id} value={u._id}>
-                      {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                      {u.name}
                     </option>
                   ))}
+                </select>
+              </div>
+            </div>
+          </li>
+        )}
+        {(glVerifys === true || String(glVerifys) === "true") && isGlPic1User && (
+          <li>
+            <div className="d-flex">
+              <div className="firstCol">GL PIC 2 (Delegate to verify)</div>
+              <div className="secondCol">
+                <select
+                  className="form-control"
+                  value={glPic2New}
+                  onChange={(e) => setGlPic2New(e.target.value)}
+                >
+                  <option value="">-- None (I will verify) --</option>
+                  {glApprovers
+                    .filter((u) => String(u._id) !== String(auth.user?._id))
+                    .map((u) => (
+                      <option key={u._id} value={u._id}>
+                        {u.name}
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>
