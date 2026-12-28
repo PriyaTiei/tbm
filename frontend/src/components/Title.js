@@ -62,7 +62,12 @@ export default function Title() {
           </Nav>
 
           <Link to="/" className="d-flex align-items-center">
-            <Image width="115" src="logo.png" alt="TIEI_LOGO" fluid />
+            <Image
+              width="115"
+              src={`${process.env.PUBLIC_URL || ""}/logo.png`}
+              alt="TIEI_LOGO"
+              fluid
+            />
           </Link>
         </Col>
 
