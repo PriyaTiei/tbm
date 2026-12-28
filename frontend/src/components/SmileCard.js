@@ -347,7 +347,7 @@ function SmileCard() {
             </button>
           )}
 
-          {level >= 100 && (
+          {level >= 40 && (
             <button
               className="btn btn-danger"
               onClick={deleteConfirmation}
