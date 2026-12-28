@@ -150,6 +150,26 @@ const checkItemSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  glPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  glPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  amPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  amPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
   isDeleted: {
     type: Boolean,
     default: false,
