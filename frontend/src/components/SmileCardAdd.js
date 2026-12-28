@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import "./table.css";
 import "./smileCardAdd.css";
-import Select from "react-select";
+import ShadcnSelect, { ClearableInput, normalizeFreqValues } from "./common/ShadcnSelect";
 import { toast } from "react-toastify";
 import { useSelector } from "react-redux";
 // import FlavorForm from "./MultipleOptions";
@@ -189,34 +189,6 @@ function SmileCardAdd() {
     { value: "white", label: "White Group" },
     { value: "yellow", label: "Yellow Group" },
   ];
-
-  const customSelectStyles = {
-    control: (provided, state) => ({
-      ...provided,
-      borderColor: state.isFocused ? "#3b82f6" : "#cbd5e1",
-      borderRadius: "7px",
-      minHeight: "38px",
-      boxShadow: state.isFocused ? "0 0 0 3px rgba(59, 130, 246, 0.15)" : "none",
-      "&:hover": {
-        borderColor: "#94a3b8",
-      },
-    }),
-    multiValue: (provided) => ({
-      ...provided,
-      backgroundColor: "#eff6ff",
-      border: "1px solid #dbeafe",
-      borderRadius: "5px",
-    }),
-    multiValueLabel: (provided) => ({
-      ...provided,
-      color: "#1d4ed8",
-      fontWeight: 500,
-    }),
-    menu: (provided) => ({
-      ...provided,
-      zIndex: 9999,
-    }),
-  };
 
   const uploadImage = (e) => {
     e.preventDefault();
@@ -453,12 +425,12 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 {isUtility ? "Plant" : isFacility ? "Area" : "Line"} <span className="req">*</span>
               </label>
-              <Select
+              <ShadcnSelect
                 options={optionsLine}
-                styles={customSelectStyles}
                 placeholder={isUtility ? "Select Plant..." : isFacility ? "Select Area..." : "Select Line..."}
-                value={optionsLine.find((o) => o.value === lineNew) || null}
-                onChange={(e) => setLineNew(e ? e.value : "")}
+                value={lineNew}
+                clearLabel="Clear selection"
+                onChange={(val) => setLineNew(val)}
               />
             </div>
 
@@ -469,12 +441,13 @@ function SmileCardAdd() {
               </label>
               {isUtilityOrFacility ? (
                 <>
-                  <input
+                  <ClearableInput
                     className="form-control tbm-input"
                     type="text"
                     list="equipmentSuggestions"
                     value={processNoNew}
                     onChange={(e) => setProcessNoNew(e.target.value)}
+                    onClear={() => setProcessNoNew("")}
                     placeholder={isUtility ? "e.g. DG 2000 Kva, LT PANEL, 11kV VCB" : "e.g. All Area, Main Office, Canteen"}
                   />
                   {masterMap?.[lineNew] && (
@@ -488,14 +461,15 @@ function SmileCardAdd() {
               ) : (
                 <div className="input-group tbm-op-group">
                   <span className="input-group-text">OP</span>
-                  <input
+                  <ClearableInput
                     className="form-control tbm-input"
                     type="text"
                     value={processNoNew.replace(/^OP/, "")}
                     onChange={(e) => {
                       const alphanumericValue = e.target.value.toUpperCase();
-                      setProcessNoNew("OP" + alphanumericValue);
+                      setProcessNoNew(alphanumericValue ? "OP" + alphanumericValue : "");
                     }}
+                    onClear={() => setProcessNoNew("")}
                     placeholder="10A, 100, etc."
                   />
                 </div>
@@ -506,11 +480,13 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Department <span className="req">*</span>
               </label>
-              <Select
+              <ShadcnSelect
                 options={optionsPS}
-                styles={customSelectStyles}
-                value={optionsPS.find((o) => o.value === pSNew) || optionsPS[0]}
-                onChange={(e) => setPSNew(e ? e.value : "P")}
+                value={pSNew}
+                placeholder="Select Department..."
+                searchable={false}
+                clearLabel="Clear selection"
+                onChange={(val) => setPSNew(val)}
               />
             </div>
 
@@ -518,16 +494,13 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Running / Stop Check <span className="req">*</span>
               </label>
-              <Select
+              <ShadcnSelect
                 options={optionsRS}
-                styles={customSelectStyles}
-                value={
-                  optionsRS.find((o) => o.value === rSNew) || {
-                    value: "R",
-                    label: "Running Check",
-                  }
-                }
-                onChange={(e) => setRSNew(e ? e.value : "R")}
+                value={rSNew}
+                placeholder="Select Check Mode..."
+                searchable={false}
+                clearLabel="Clear selection"
+                onChange={(val) => setRSNew(val)}
               />
             </div>
 
@@ -535,22 +508,23 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 {isUtility ? "Make" : isFacility ? "Equipment / Asset" : "Model"}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={modelNew}
                 onChange={(e) => setModelNew(e.target.value)}
+                onClear={() => setModelNew("")}
                 placeholder={isUtility ? "e.g. Kirloskar, Schneider, ABB" : isFacility ? "e.g. post and pump, boom barrier" : "e.g. TNGA, etc."}
               />
             </div>
 
             <div className="col-12 col-md-6 col-lg-3">
               <label className="tbm-label">Group</label>
-              <Select
+              <ShadcnSelect
                 options={optionsGroup}
-                styles={customSelectStyles}
                 placeholder="Select Group..."
-                value={optionsGroup.find((o) => o.value === groupNew) || null}
-                onChange={(e) => setGroupNew(e ? e.value : "")}
+                value={groupNew}
+                clearLabel="Remove group"
+                onChange={(val) => setGroupNew(val)}
               />
             </div>
 
@@ -558,10 +532,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 {isUtilityOrFacility ? "Card No. / Control No." : (pSNew === "S" ? "Matrix Card No." : "Control No.")}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={cardNoNew}
                 onChange={(e) => setCardNoNew(e.target.value)}
+                onClear={() => setCardNoNew("")}
                 placeholder="Enter Card No."
               />
             </div>
@@ -570,10 +545,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 {isUtilityOrFacility ? "WSS / Ledger No." : (pSNew === "S" ? "Ledger No." : "WSS No.")}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={methodWssNoNew}
                 onChange={(e) => setMethodWssNoNew(e.target.value)}
+                onClear={() => setMethodWssNoNew("")}
                 placeholder="Enter Ledger / WSS No."
               />
             </div>
@@ -595,10 +571,11 @@ function SmileCardAdd() {
                 {isUtilityOrFacility ? "Activity / Work Detail" : (pSNew === "S" ? "Inspection Item" : "Work Detail")}{" "}
                 <span className="req">*</span>
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={workDetailNew}
                 onChange={(e) => setWorkDetailNew(e.target.value)}
+                onClear={() => setWorkDetailNew("")}
                 placeholder="Enter inspection description or work detail"
               />
             </div>
@@ -607,10 +584,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Action {isUtilityOrFacility && <span className="req">*</span>}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={actionNew}
                 onChange={(e) => setActionNew(e.target.value)}
+                onClear={() => setActionNew("")}
                 placeholder="e.g. Inspect / Clean / Tighten, Inspect / Service"
               />
             </div>
@@ -619,10 +597,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Criterion {isUtilityOrFacility && <span className="req">*</span>}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={criterionNew}
                 onChange={(e) => setCriterionNew(e.target.value)}
+                onClear={() => setCriterionNew("")}
                 placeholder="e.g. No loose connection, overheating or dust / No leakage"
               />
             </div>
@@ -631,10 +610,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 {isUtilityOrFacility ? "Tools / Equipment Needed" : (pSNew === "S" ? "Inspection Method" : "Tools")}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={toolNew}
                 onChange={(e) => setToolNew(e.target.value)}
+                onClear={() => setToolNew("")}
                 placeholder="Visual, Gauge, Torque wrench, etc."
               />
             </div>
@@ -643,10 +623,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Cycle <span className="req">*</span>
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={cycleNew}
                 onChange={(e) => setCycleNew(e.target.value)}
+                onClear={() => setCycleNew("")}
                 placeholder="e.g. Daily, 1/1W, 1/1M, 1/3M, 1/1Y"
               />
             </div>
@@ -655,10 +636,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 {isUtilityOrFacility ? "Work Time (mins)" : (pSNew === "S" ? "Time" : "Total Manhours (mins)")}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={workTimeNew}
                 onChange={(e) => setWorkTimeNew(e.target.value)}
+                onClear={() => setWorkTimeNew("")}
                 placeholder="e.g. 5, 10, 15, 30"
               />
             </div>
@@ -667,10 +649,11 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 {isUtilityOrFacility ? "Work Manpower (No. of members)" : (pSNew === "S" ? "Area to inspect" : "No. of members")}
               </label>
-              <input
+              <ClearableInput
                 className="form-control tbm-input"
                 value={workManpowerNew}
                 onChange={(e) => setWorkManpowerNew(e.target.value)}
+                onClear={() => setWorkManpowerNew("")}
                 placeholder="e.g. 1, 2"
               />
             </div>
@@ -694,28 +677,13 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Day Frequency <span className="req">*</span>
               </label>
-              <Select
+              <ShadcnSelect
                 options={optionsDay}
                 isMulti={true}
-                styles={customSelectStyles}
-                value={
-                  dNew.includes(9999)
-                    ? [{ value: 9999, label: "Every Day" }]
-                    : optionsDay.filter((opt) => dNew.includes(opt.value))
-                }
-                onChange={(e) => {
-                  let newArray = [];
-                  (e || []).forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach(() => {
-                        newArray.push(item.value[0]);
-                      });
-                    } else {
-                      newArray.push(item.value);
-                    }
-                  });
-                  setDNew(newArray);
-                }}
+                value={dNew}
+                placeholder="Select Day..."
+                clearLabel="Clear all days"
+                onChange={(next) => setDNew(normalizeFreqValues(dNew, next))}
               />
             </div>
 
@@ -723,28 +691,13 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Week Frequency <span className="req">*</span>
               </label>
-              <Select
+              <ShadcnSelect
                 options={optionsWeek}
                 isMulti={true}
-                styles={customSelectStyles}
-                value={
-                  wNew.includes(9999)
-                    ? [{ value: 9999, label: "Every Week" }]
-                    : optionsWeek.filter((opt) => wNew.includes(opt.value))
-                }
-                onChange={(e) => {
-                  let newArray = [];
-                  (e || []).forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach(() => {
-                        newArray.push(item.value[0]);
-                      });
-                    } else {
-                      newArray.push(item.value);
-                    }
-                  });
-                  setWNew(newArray);
-                }}
+                value={wNew}
+                placeholder="Select Week..."
+                clearLabel="Clear all weeks"
+                onChange={(next) => setWNew(normalizeFreqValues(wNew, next))}
               />
             </div>
 
@@ -752,28 +705,13 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Month Frequency <span className="req">*</span>
               </label>
-              <Select
+              <ShadcnSelect
                 options={optionsMonth}
                 isMulti={true}
-                styles={customSelectStyles}
-                value={
-                  mNew.includes(9999)
-                    ? [{ value: 9999, label: "Every Month" }]
-                    : optionsMonth.filter((opt) => mNew.includes(opt.value))
-                }
-                onChange={(e) => {
-                  let newArray = [];
-                  (e || []).forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach(() => {
-                        newArray.push(item.value[0]);
-                      });
-                    } else {
-                      newArray.push(item.value);
-                    }
-                  });
-                  setMNew(newArray);
-                }}
+                value={mNew}
+                placeholder="Select Month..."
+                clearLabel="Clear all months"
+                onChange={(next) => setMNew(normalizeFreqValues(mNew, next))}
               />
             </div>
 
@@ -781,28 +719,13 @@ function SmileCardAdd() {
               <label className="tbm-label">
                 Year Frequency <span className="req">*</span>
               </label>
-              <Select
+              <ShadcnSelect
                 options={optionsYear}
                 isMulti={true}
-                styles={customSelectStyles}
-                value={
-                  yNew.includes(9999)
-                    ? [{ value: 9999, label: "Every Year" }]
-                    : optionsYear.filter((opt) => yNew.includes(opt.value))
-                }
-                onChange={(e) => {
-                  let newArray = [];
-                  (e || []).forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach(() => {
-                        newArray.push(parseInt(item.value[0]));
-                      });
-                    } else {
-                      newArray.push(parseInt(item.value));
-                    }
-                  });
-                  setYNew(newArray);
-                }}
+                value={yNew}
+                placeholder="Select Year..."
+                clearLabel="Clear all years"
+                onChange={(next) => setYNew(normalizeFreqValues(yNew, next, true))}
               />
             </div>
           </div>
@@ -827,82 +750,78 @@ function SmileCardAdd() {
                 <div className="row g-3">
                   <div className="col-12 col-sm-4">
                     <label className="tbm-label">TL Approval</label>
-                    <select
-                      className="form-select tbm-select"
-                      value={tlVerify}
-                      onChange={(e) => {
-                        const enabled = e.target.value === "true" || e.target.value === true;
+                    <ShadcnSelect
+                      options={[
+                        { value: "false", label: "Not Required" },
+                        { value: "true", label: "Required" },
+                      ]}
+                      value={String(Boolean(tlVerify))}
+                      searchable={false}
+                      clearLabel="Clear (Set Not Required)"
+                      onChange={(val) => {
+                        const enabled = val === "true";
                         setTlVerify(enabled);
                         if (!enabled) {
                           setTlPic1("");
                         }
                       }}
-                    >
-                      <option value={false}>Not Required</option>
-                      <option value={true}>Required</option>
-                    </select>
+                    />
                     {tlVerify && (
                       <div className="mt-2">
                         <label className="tbm-label small mb-1">TL Name (PIC 1)</label>
-                        <select
-                          className="form-select tbm-select"
+                        <ShadcnSelect
+                          options={tlApprovers.map((u) => ({ value: String(u._id), label: u.name }))}
                           value={tlPic1}
-                          onChange={(e) => setTlPic1(e.target.value)}
-                        >
-                          <option value="">All TLs (Unassigned)</option>
-                          {tlApprovers.map((u) => (
-                            <option key={u._id} value={u._id}>
-                              {u.name}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="All TLs (Unassigned)"
+                          clearLabel="Remove PIC 1 (All TLs)"
+                          onChange={(val) => setTlPic1(val ? String(val) : "")}
+                        />
                       </div>
                     )}
                   </div>
                   <div className="col-12 col-sm-4">
                     <label className="tbm-label">GL Approval</label>
-                    <select
-                      className="form-select tbm-select"
-                      value={glVerify}
-                      onChange={(e) => {
-                        const enabled = e.target.value === "true" || e.target.value === true;
+                    <ShadcnSelect
+                      options={[
+                        { value: "false", label: "Not Required" },
+                        { value: "true", label: "Required" },
+                      ]}
+                      value={String(Boolean(glVerify))}
+                      searchable={false}
+                      clearLabel="Clear (Set Not Required)"
+                      onChange={(val) => {
+                        const enabled = val === "true";
                         setGlVerify(enabled);
                         if (!enabled) {
                           setGlPic1("");
                         }
                       }}
-                    >
-                      <option value={false}>Not Required</option>
-                      <option value={true}>Required</option>
-                    </select>
+                    />
                     {glVerify && (
                       <div className="mt-2">
                         <label className="tbm-label small mb-1">GL Name (PIC 1)</label>
-                        <select
-                          className="form-select tbm-select"
+                        <ShadcnSelect
+                          options={glApprovers.map((u) => ({ value: String(u._id), label: u.name }))}
                           value={glPic1}
-                          onChange={(e) => setGlPic1(e.target.value)}
-                        >
-                          <option value="">All GLs (Unassigned)</option>
-                          {glApprovers.map((u) => (
-                            <option key={u._id} value={u._id}>
-                              {u.name}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="All GLs (Unassigned)"
+                          clearLabel="Remove PIC 1 (All GLs)"
+                          onChange={(val) => setGlPic1(val ? String(val) : "")}
+                        />
                       </div>
                     )}
                   </div>
                   <div className="col-12 col-sm-4">
                     <label className="tbm-label">AM Approval</label>
-                    <select
-                      className="form-select tbm-select"
-                      value={amVerify}
-                      onChange={(e) => setAmVerify(e.target.value === "true" || e.target.value === true)}
-                    >
-                      <option value={false}>Not Required</option>
-                      <option value={true}>Required</option>
-                    </select>
+                    <ShadcnSelect
+                      options={[
+                        { value: "false", label: "Not Required" },
+                        { value: "true", label: "Required" },
+                      ]}
+                      value={String(Boolean(amVerify))}
+                      searchable={false}
+                      clearLabel="Clear (Set Not Required)"
+                      onChange={(val) => setAmVerify(val === "true")}
+                    />
                   </div>
                 </div>
               </div>
@@ -1097,83 +1016,93 @@ function SmileCardAdd() {
             <div className="row g-3">
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Holiday Operation</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={holidayOperationNew}
                   onChange={(e) => setHolidayOperationNew(e.target.value)}
+                  onClear={() => setHolidayOperationNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Reason</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={reasonNew}
                   onChange={(e) => setReasonNew(e.target.value)}
+                  onClear={() => setReasonNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Remark</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={remarkNew}
                   onChange={(e) => setRemarkNew(e.target.value)}
+                  onClear={() => setRemarkNew("")}
                 />
               </div>
 
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Preparation Time (mins)</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={prepManHrNew}
                   onChange={(e) => setPrepManHrNew(e.target.value)}
+                  onClear={() => setPrepManHrNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Work Time / Person</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={wHrNew}
                   onChange={(e) => setWHrNew(e.target.value)}
+                  onClear={() => setWHrNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Work One Point</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={workOnePointNew}
                   onChange={(e) => setWorkOnePointNew(e.target.value)}
+                  onClear={() => setWorkOnePointNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Quality One Point</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={qualityOnePointNew}
                   onChange={(e) => setQualityOnePointNew(e.target.value)}
+                  onClear={() => setQualityOnePointNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Safety One Point</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={safetyOnePointNew}
                   onChange={(e) => setSafetyOnePointNew(e.target.value)}
+                  onClear={() => setSafetyOnePointNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Category Control</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={categoryCtrlNew}
                   onChange={(e) => setCategoryCtrlNew(e.target.value)}
+                  onClear={() => setCategoryCtrlNew("")}
                 />
               </div>
               <div className="col-12 col-md-6 col-lg-4">
                 <label className="tbm-label">Common Item</label>
-                <input
+                <ClearableInput
                   className="form-control tbm-input"
                   value={commonItemNew}
                   onChange={(e) => setCommonItemNew(e.target.value)}
+                  onClear={() => setCommonItemNew("")}
                 />
               </div>
 

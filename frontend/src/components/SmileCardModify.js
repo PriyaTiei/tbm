@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 // import styles from "./styles/smilecard.module.css";
 import axios from "axios";
 import "./table.css";
-import Select from "react-select";
+import ShadcnSelect, { ClearableInput, normalizeFreqValues } from "./common/ShadcnSelect";
 // import FlavorForm from "./MultipleOptions";
 import { toast } from "react-toastify";
 import { useSelector } from "react-redux";
@@ -29,7 +29,7 @@ function parseImageList(val) {
   return [];
 }
 
-function SmileCardDetails({ list, image, setImage, setPdfs }) {
+function SmileCardDetails({ list, image, setImage, setPdfs, onSaved }) {
   const [selectedFile, setSelectedFile] = useState("");
   const fileInputRef = useRef(null);
   const [selectedPdfFiles, setSelectedPdfFiles] = useState([]);
@@ -157,9 +157,9 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
   const [actionNew, setActionNew] = useState(action == null ? "" : action);
   const [cardNoNew, setCardNoNew] = useState(cardNo == null ? "" : cardNo);
   const [groupNew, setGroupNew] = useState(group == null ? "" : group);
-  const [tlVerifys, setVerifTL] = useState(tlVerify ? tlVerify : false);
-  const [glVerifys, setVerifGL] = useState(glVerify ? glVerify : false);
-  const [amVerifys, setVerifAM] = useState(amVerify ? amVerify : false);
+  const [tlVerifys, setVerifTL] = useState(tlVerify === true || String(tlVerify) === "true");
+  const [glVerifys, setVerifGL] = useState(glVerify === true || String(glVerify) === "true");
+  const [amVerifys, setVerifAM] = useState(amVerify === true || String(amVerify) === "true");
   const [tlPic1New, setTlPic1New] = useState(extractUserId(tlPic1));
   const [tlPic2New, setTlPic2New] = useState(extractUserId(tlPic2));
   const [glPic1New, setGlPic1New] = useState(extractUserId(glPic1));
@@ -273,6 +273,57 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
     workTime == null ? "" : workTime
   );
   const [yNew, setYNew] = useState(Array.isArray(y) && y.length ? y : [9999]);
+
+  useEffect(() => {
+    setActionNew(action == null ? "" : action);
+    setCardNoNew(cardNo == null ? "" : cardNo);
+    setGroupNew(group == null ? "" : group);
+    setVerifTL(Boolean(tlVerify === true || String(tlVerify) === "true"));
+    setVerifGL(Boolean(glVerify === true || String(glVerify) === "true"));
+    setVerifAM(Boolean(amVerify === true || String(amVerify) === "true"));
+    setTlPic1New(extractUserId(tlPic1));
+    setTlPic2New(extractUserId(tlPic2));
+    setGlPic1New(extractUserId(glPic1));
+    setGlPic2New(extractUserId(glPic2));
+    setCategoryCtrlNew(categoryCtrl == null ? "" : categoryCtrl);
+    setCommonItemNew(commonItem == null ? "" : commonItem);
+    setCriterionNew(criterion == null ? "" : criterion);
+    setCycleNew(cycle == null ? "" : cycle);
+    setDNew(Array.isArray(d) && d.length ? d : [9999]);
+    setEntryDateNew(
+      entryDate == null
+        ? new Date(Date.now())
+        : typeof entryDate === "object"
+        ? entryDate
+        : new Date(entryDate)
+    );
+    setHolidayOperationNew(holidayOperation == null ? "" : holidayOperation);
+    setLineNew(line == null ? "" : line);
+    setMNew(Array.isArray(m) && m.length ? m : [9999]);
+    setMethodWssNoNew(methodWssNo == null ? "" : methodWssNo);
+    setModelNew(model == null ? "" : model);
+    setPSNew(pS == null ? "" : pS);
+    setPrepManHrNew(prepManHr == null ? "" : prepManHr);
+    setProcessNoNew(processNo == null ? "" : processNo);
+    setQualityOnePointNew(qualityOnePoint == null ? "" : qualityOnePoint);
+    setRSNew(rS == null ? "" : rS);
+    setReasonNew(reason == null ? "" : reason);
+    setRemarkNew(remark == null ? "" : remark);
+    setSafetyOnePointNew(safetyOnePoint == null ? "" : safetyOnePoint);
+    setToolNew(tool == null ? "" : tool);
+    setWNew(Array.isArray(w) && w.length ? w : [9999]);
+    setWHrNew(wHr == null ? "" : wHr);
+    setWorkDetailNew(workDetail == null ? "" : workDetail);
+    setWorkManpowerNew(workManpower == null ? "" : workManpower);
+    setWorkOnePointNew(workOnePoint == null ? "" : workOnePoint);
+    setWorkTimeNew(workTime == null ? "" : workTime);
+    setYNew(Array.isArray(y) && y.length ? y : [9999]);
+    setLabelUnits(
+      Array.isArray(m_spec) && m_spec.length
+        ? m_spec
+        : [{ m_lable: "", m_unit: "", m_criteria: "" }]
+    );
+  }, [_id, list]);
 
   const optionsPS = isUtilityOrFacility
     ? [
@@ -531,11 +582,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
       const isGlReqSubmit = glVerifys === true || String(glVerifys) === "true";
       formData.append("tlPic1", isTlReqSubmit ? tlPic1New : "");
       if (isTlPic1User) {
-        formData.append("tlPic2", isTlReqSubmit ? tlPic2New : "");
+        formData.append("tlPic2", isTlReqSubmit && tlPic1New ? tlPic2New : "");
       }
       formData.append("glPic1", isGlReqSubmit ? glPic1New : "");
       if (isGlPic1User) {
-        formData.append("glPic2", isGlReqSubmit ? glPic2New : "");
+        formData.append("glPic2", isGlReqSubmit && glPic1New ? glPic2New : "");
       }
 
       axios
@@ -548,6 +599,9 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
         )
         .then((result) => {
           toast.success(`Data uploaded successfully`);
+          if (typeof onSaved === "function") {
+            onSaved(result?.data);
+          }
         })
         .catch((err) => {
           toast.error(err?.response?.data?.message || `failed to upload data, ${err.message}`);
@@ -662,10 +716,17 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <span className="text-danger">* </span>:
             </div>
             <div className="secondCol">
-              <Select
-                options={optionsLine}
-                value={optionsLine.find((o) => o.value === lineNew) || { value: lineNew, label: isUtilityOrFacility ? lineNew : `${lineNew} line` }}
-                onChange={(e) => setLineNew(e.value)}
+              <ShadcnSelect
+                options={
+                  lineNew && !optionsLine.some((o) => o.value === lineNew)
+                    ? [{ value: lineNew, label: isUtilityOrFacility ? lineNew : `${lineNew} line` }, ...optionsLine]
+                    : optionsLine
+                }
+                value={lineNew}
+                placeholder={isUtility ? "Select Plant..." : isFacility ? "Select Area..." : "Select Line..."}
+                clearLabel="Clear selection"
+                clearable={level >= 40}
+                onChange={(val) => setLineNew(val)}
                 isDisabled={level >= 40 ? false : true}
               />
             </div>
@@ -679,11 +740,12 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 list="equipmentSuggestionsModify"
                 value={processNoNew}
                 onChange={(e) => setProcessNoNew(e.target.value)}
+                onClear={() => setProcessNoNew("")}
                 disabled={level >= 40 ? false : true}
                 required
               />
@@ -705,10 +767,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={workDetailNew}
                 onChange={(e) => setWorkDetailNew(e.target.value)}
+                onClear={() => setWorkDetailNew("")}
                 required
               />
             </div>
@@ -721,10 +784,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Action {isUtilityOrFacility && <span className="text-danger">* </span>} :
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={actionNew}
                 onChange={(e) => setActionNew(e.target.value)}
+                onClear={() => setActionNew("")}
                 placeholder="e.g. Inspect / Clean / Tighten, Inspect / Service"
               />
             </div>
@@ -737,10 +801,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Criterion {isUtilityOrFacility && <span className="text-danger">* </span>} :
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={criterionNew}
                 onChange={(e) => setCriterionNew(e.target.value)}
+                onClear={() => setCriterionNew("")}
                 placeholder="e.g. No loose connection, overheating or dust / No leakage"
               />
             </div>
@@ -753,10 +818,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               {pS === "S" ? "Inspection Method :" : "Tools :"}
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={toolNew}
                 onChange={(e) => setToolNew(e.target.value)}
+                onClear={() => setToolNew("")}
               />
             </div>
           </div>
@@ -767,13 +833,13 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Running/Stop Check<span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <Select
+              <ShadcnSelect
                 options={optionsRS}
-                defaultValue={{
-                  value: rSNew,
-                  label: rSNew === "R" ? "Running Check" : "Stop Check",
-                }}
-                onChange={(e) => setRSNew(e.value)}
+                value={rSNew}
+                placeholder="Select Check Mode..."
+                searchable={false}
+                clearLabel="Clear selection"
+                onChange={(val) => setRSNew(val)}
               />
             </div>
           </div>
@@ -785,18 +851,15 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <Select
+              <ShadcnSelect
                 options={optionsPS}
-                value={
-                  optionsPS.find((o) => o.value === pSNew) || {
-                    value: pSNew,
-                    label: pSNew === "P"
-                      ? (isUtilityOrFacility ? "Inhouse" : "Maintenance Dept")
-                      : (isUtilityOrFacility ? "Vendor" : "Production Dept"),
-                  }
-                }
+                value={pSNew}
+                placeholder="Select Department..."
+                searchable={false}
+                clearLabel="Clear selection"
+                clearable={level >= 40}
                 isDisabled={level >= 40 ? false : true}
-                onChange={(e) => setPSNew(e.value)}
+                onChange={(val) => setPSNew(val)}
               />
             </div>
           </div>
@@ -806,10 +869,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
             <div className="firstCol">Cycle :<span className="text-danger">* </span></div>
 
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={cycleNew}
                 onChange={(e) => setCycleNew(e.target.value)}
+                onClear={() => setCycleNew("")}
                 required
               />
             </div>
@@ -821,10 +885,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               {pS === "S" ? "Time :" : "Total Manhours :"}
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={workTimeNew}
                 onChange={(e) => setWorkTimeNew(e.target.value)}
+                onClear={() => setWorkTimeNew("")}
               />
             </div>
           </div>
@@ -835,10 +900,13 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Group
             </div>
             <div className="secondCol">
-              <Select
+              <ShadcnSelect
                 options={optionsGroup}
-                defaultValue={{ value: groupNew, label: groupNew != "undefined" ? `${groupNew} Group` : "" }}
-                onChange={(e) => setGroupNew(e.value)}
+                value={groupNew === "undefined" ? "" : groupNew}
+                placeholder="Select Group..."
+                clearLabel="Remove group"
+                clearable={level >= 40}
+                onChange={(val) => setGroupNew(val)}
                 isDisabled={level >= 40 ? false : true}
               />
             </div>
@@ -851,26 +919,13 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Day<span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <Select
+              <ShadcnSelect
                 options={optionsDay}
                 isMulti={true}
-                defaultValue={{
-                  value: dNew,
-                  label: dNew[0] === 9999 ? "Every Day" : dNew,
-                }}
-                onChange={(e) => {
-                  let newArray = [];
-                  e.forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach((subitem) => {
-                        newArray.push(item.value[0]);
-                      });
-                    } else {
-                      newArray.push(item.value);
-                    }
-                  });
-                  setDNew(newArray);
-                }}
+                value={dNew}
+                placeholder="Select Day..."
+                clearLabel="Clear all days"
+                onChange={(next) => setDNew(normalizeFreqValues(dNew, next))}
               />
             </div>
           </div>
@@ -882,26 +937,13 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Week<span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <Select
+              <ShadcnSelect
                 options={optionsWeek}
                 isMulti={true}
-                defaultValue={{
-                  value: wNew,
-                  label: wNew[0] === 9999 ? "Every Week" : wNew,
-                }}
-                onChange={(e) => {
-                  let newArray = [];
-                  e.forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach((subitem) => {
-                        newArray.push(item.value[0]);
-                      });
-                    } else {
-                      newArray.push(item.value);
-                    }
-                  });
-                  setWNew(newArray);
-                }}
+                value={wNew}
+                placeholder="Select Week..."
+                clearLabel="Clear all weeks"
+                onChange={(next) => setWNew(normalizeFreqValues(wNew, next))}
               />
             </div>
           </div>
@@ -913,26 +955,13 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Month<span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <Select
+              <ShadcnSelect
                 options={optionsMonth}
                 isMulti={true}
-                defaultValue={{
-                  value: mNew,
-                  label: mNew[0] === 9999 ? "Every Month" : mNew,
-                }}
-                onChange={(e) => {
-                  let newArray = [];
-                  e.forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach((subitem) => {
-                        newArray.push(item.value[0]);
-                      });
-                    } else {
-                      newArray.push(item.value);
-                    }
-                  });
-                  setMNew(newArray);
-                }}
+                value={mNew}
+                placeholder="Select Month..."
+                clearLabel="Clear all months"
+                onChange={(next) => setMNew(normalizeFreqValues(mNew, next))}
               />
             </div>
           </div>
@@ -944,26 +973,13 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               Year<span className="text-danger">* </span> :
             </div>
             <div className="secondCol">
-              <Select
+              <ShadcnSelect
                 options={optionsYear}
                 isMulti={true}
-                defaultValue={{
-                  value: yNew,
-                  label: yNew[0] === 9999 ? "Every Year" : yNew,
-                }}
-                onChange={(e) => {
-                  let newArray = [];
-                  e.forEach((item) => {
-                    if (typeof item.value === "object") {
-                      item.value.forEach((subitem) => {
-                        newArray.push(parseInt(item.value[0]));
-                      });
-                    } else {
-                      newArray.push(parseInt(item.value));
-                    }
-                  });
-                  setYNew(newArray);
-                }}
+                value={yNew}
+                placeholder="Select Year..."
+                clearLabel="Clear all years"
+                onChange={(next) => setYNew(normalizeFreqValues(yNew, next, true))}
               />
             </div>
           </div>
@@ -972,10 +988,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
           <div className="d-flex">
             <div className="firstCol">Images :</div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={imagesNew}
                 onChange={(e) => setImagesNew(e.target.value)}
+                onClear={() => setImagesNew("")}
               />
             </div>
           </div>
@@ -985,10 +1002,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
           <div className="d-flex">
             <div className="firstCol">{isUtility ? "Make :" : isFacility ? "Equipment / Asset :" : "Model :"}</div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={modelNew}
                 onChange={(e) => setModelNew(e.target.value)}
+                onClear={() => setModelNew("")}
                 placeholder={isUtility ? "e.g. Kirloskar, ABB" : isFacility ? "e.g. post and pump" : "e.g. TNGA"}
               />
             </div>
@@ -1004,7 +1022,7 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
                 onChange={setEntryDateNew}
                 dateFormat="dd/MM/yyyy"
                 className="form-control"
-                clearIcon={null}
+                clearIcon={<i className="bi bi-x-lg" style={{ fontSize: "0.75rem" }}></i>}
               />
             </div>
           </div>
@@ -1016,10 +1034,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               {pS === "S" ? "Matrix Card No. :" : "Control No :"}
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={cardNoNew}
                 onChange={(e) => setCardNoNew(e.target.value)}
+                onClear={() => setCardNoNew("")}
               />
             </div>
           </div>
@@ -1032,10 +1051,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               {pS === "S" ? "Ledger No." : "WSS No."}
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={methodWssNoNew}
                 onChange={(e) => setMethodWssNoNew(e.target.value)}
+                onClear={() => setMethodWssNoNew("")}
               />
             </div>
           </div>
@@ -1047,10 +1067,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               {isUtilityOrFacility ? "Work Manpower (No. of members)" : (pS === "S" ? "Area to inspect" : "No. of members")}
             </div>
             <div className="secondCol">
-              <input
+              <ClearableInput
                 className="form-control"
                 value={workManpowerNew}
                 onChange={(e) => setWorkManpowerNew(e.target.value)}
+                onClear={() => setWorkManpowerNew("")}
               />
             </div>
           </div>
@@ -1062,21 +1083,23 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               TL Approval required
             </div>
             <div className="secondCol">
-              <select
-                className="form-control"
-                value={tlVerifys}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setVerifTL(val);
-                  if (String(val) !== "true") {
+              <ShadcnSelect
+                options={[
+                  { value: "false", label: "Not Required" },
+                  { value: "true", label: "Required" },
+                ]}
+                value={String(tlVerifys === true || String(tlVerifys) === "true")}
+                searchable={false}
+                clearLabel="Clear (Set Not Required)"
+                onChange={(val) => {
+                  const enabled = val === "true";
+                  setVerifTL(enabled);
+                  if (!enabled) {
                     setTlPic1New("");
                     setTlPic2New("");
                   }
                 }}
-              >
-                <option value={false}>Not Required</option>
-                <option value={true}>Required</option>
-              </select>
+              />
             </div>
           </div>
         </li>
@@ -1085,18 +1108,22 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
             <div className="d-flex">
               <div className="firstCol">TL Name (PIC 1)</div>
               <div className="secondCol">
-                <select
-                  className="form-control"
+                <ShadcnSelect
+                  options={tlApprovers.map((u) => ({ value: String(u._id), label: u.name }))}
                   value={tlPic1New}
-                  onChange={(e) => setTlPic1New(e.target.value)}
-                >
-                  <option value="">All TLs (Unassigned)</option>
-                  {tlApprovers.map((u) => (
-                    <option key={u._id} value={u._id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="All TLs (Unassigned)"
+                  clearLabel="Remove PIC 1 (All TLs)"
+                  onChange={(val) => {
+                    const next = val ? String(val) : "";
+                    setTlPic1New(next);
+                    if (tlPic2New && next === String(tlPic2New)) {
+                      setTlPic2New("");
+                    }
+                    if (!next && isTlPic1User) {
+                      setTlPic2New("");
+                    }
+                  }}
+                />
               </div>
             </div>
           </li>
@@ -1106,20 +1133,15 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
             <div className="d-flex">
               <div className="firstCol">TL PIC 2 (Delegate to verify)</div>
               <div className="secondCol">
-                <select
-                  className="form-control"
-                  value={tlPic2New}
-                  onChange={(e) => setTlPic2New(e.target.value)}
-                >
-                  <option value="">-- None (I will verify) --</option>
-                  {tlApprovers
+                <ShadcnSelect
+                  options={tlApprovers
                     .filter((u) => String(u._id) !== String(auth.user?._id))
-                    .map((u) => (
-                      <option key={u._id} value={u._id}>
-                        {u.name}
-                      </option>
-                    ))}
-                </select>
+                    .map((u) => ({ value: String(u._id), label: u.name }))}
+                  value={tlPic2New}
+                  placeholder="None (I will verify)"
+                  clearLabel="Remove PIC 2 (I will verify)"
+                  onChange={(val) => setTlPic2New(val ? String(val) : "")}
+                />
               </div>
             </div>
           </li>
@@ -1131,21 +1153,23 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               GL Approval required
             </div>
             <div className="secondCol">
-              <select
-                className="form-control"
-                value={glVerifys}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setVerifGL(val);
-                  if (String(val) !== "true") {
+              <ShadcnSelect
+                options={[
+                  { value: "false", label: "Not Required" },
+                  { value: "true", label: "Required" },
+                ]}
+                value={String(glVerifys === true || String(glVerifys) === "true")}
+                searchable={false}
+                clearLabel="Clear (Set Not Required)"
+                onChange={(val) => {
+                  const enabled = val === "true";
+                  setVerifGL(enabled);
+                  if (!enabled) {
                     setGlPic1New("");
                     setGlPic2New("");
                   }
                 }}
-              >
-                <option value={false}>Not Required</option>
-                <option value={true}>Required</option>
-              </select>
+              />
             </div>
           </div>
         </li>
@@ -1154,18 +1178,22 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
             <div className="d-flex">
               <div className="firstCol">GL Name (PIC 1)</div>
               <div className="secondCol">
-                <select
-                  className="form-control"
+                <ShadcnSelect
+                  options={glApprovers.map((u) => ({ value: String(u._id), label: u.name }))}
                   value={glPic1New}
-                  onChange={(e) => setGlPic1New(e.target.value)}
-                >
-                  <option value="">All GLs (Unassigned)</option>
-                  {glApprovers.map((u) => (
-                    <option key={u._id} value={u._id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="All GLs (Unassigned)"
+                  clearLabel="Remove PIC 1 (All GLs)"
+                  onChange={(val) => {
+                    const next = val ? String(val) : "";
+                    setGlPic1New(next);
+                    if (glPic2New && next === String(glPic2New)) {
+                      setGlPic2New("");
+                    }
+                    if (!next && isGlPic1User) {
+                      setGlPic2New("");
+                    }
+                  }}
+                />
               </div>
             </div>
           </li>
@@ -1175,20 +1203,15 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
             <div className="d-flex">
               <div className="firstCol">GL PIC 2 (Delegate to verify)</div>
               <div className="secondCol">
-                <select
-                  className="form-control"
-                  value={glPic2New}
-                  onChange={(e) => setGlPic2New(e.target.value)}
-                >
-                  <option value="">-- None (I will verify) --</option>
-                  {glApprovers
+                <ShadcnSelect
+                  options={glApprovers
                     .filter((u) => String(u._id) !== String(auth.user?._id))
-                    .map((u) => (
-                      <option key={u._id} value={u._id}>
-                        {u.name}
-                      </option>
-                    ))}
-                </select>
+                    .map((u) => ({ value: String(u._id), label: u.name }))}
+                  value={glPic2New}
+                  placeholder="None (I will verify)"
+                  clearLabel="Remove PIC 2 (I will verify)"
+                  onChange={(val) => setGlPic2New(val ? String(val) : "")}
+                />
               </div>
             </div>
           </li>
@@ -1200,14 +1223,16 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               AM Approval required
             </div>
             <div className="secondCol">
-              <select
-                className="form-control"
-                value={amVerifys}
-                onChange={(e) => setVerifAM(e.target.value)}
-              >
-                <option value={false}>Not Required</option>
-                <option value={true}>Required</option>
-              </select>
+              <ShadcnSelect
+                options={[
+                  { value: "false", label: "Not Required" },
+                  { value: "true", label: "Required" },
+                ]}
+                value={String(amVerifys === true || String(amVerifys) === "true")}
+                searchable={false}
+                clearLabel="Clear (Set Not Required)"
+                onChange={(val) => setVerifAM(val === "true")}
+              />
             </div>
           </div>
         </li>
@@ -1272,10 +1297,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Holiday Operation :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={holidayOperationNew}
                     onChange={(e) => setHolidayOperationNew(e.target.value)}
+                    onClear={() => setHolidayOperationNew("")}
                   />
                 </div>
               </div>
@@ -1284,10 +1310,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Category Control :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={categoryCtrlNew}
                     onChange={(e) => setCategoryCtrlNew(e.target.value)}
+                    onClear={() => setCategoryCtrlNew("")}
                   />
                 </div>
               </div>
@@ -1296,10 +1323,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Prep ManHr :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={prepManHrNew}
                     onChange={(e) => setPrepManHrNew(e.target.value)}
+                    onClear={() => setPrepManHrNew("")}
                   />
                 </div>
               </div>
@@ -1309,10 +1337,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Common Item:</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={commonItemNew}
                     onChange={(e) => setCommonItemNew(e.target.value)}
+                    onClear={() => setCommonItemNew("")}
                   />
                 </div>
               </div>
@@ -1322,10 +1351,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Reason :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={reasonNew}
                     onChange={(e) => setReasonNew(e.target.value)}
+                    onClear={() => setReasonNew("")}
                   />
                 </div>
               </div>
@@ -1334,10 +1364,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Quality One Point :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={qualityOnePointNew}
                     onChange={(e) => setQualityOnePointNew(e.target.value)}
+                    onClear={() => setQualityOnePointNew("")}
                   />
                 </div>
               </div>
@@ -1347,10 +1378,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Safety One Point:</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={safetyOnePointNew}
                     onChange={(e) => setSafetyOnePointNew(e.target.value)}
+                    onClear={() => setSafetyOnePointNew("")}
                   />
                 </div>
               </div>
@@ -1360,10 +1392,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">w Hr :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={wHrNew}
                     onChange={(e) => setWHrNew(e.target.value)}
+                    onClear={() => setWHrNew("")}
                   />
                 </div>
               </div>
@@ -1373,10 +1406,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Work One Point :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={workOnePointNew}
                     onChange={(e) => setWorkOnePointNew(e.target.value)}
+                    onClear={() => setWorkOnePointNew("")}
                   />
                 </div>
               </div>
@@ -1388,10 +1422,11 @@ function SmileCardDetails({ list, image, setImage, setPdfs }) {
               <div className="d-flex">
                 <div className="firstCol">Remark :</div>
                 <div className="secondCol">
-                  <input
+                  <ClearableInput
                     className="form-control"
                     value={remarkNew}
                     onChange={(e) => setRemarkNew(e.target.value)}
+                    onClear={() => setRemarkNew("")}
                   />
                 </div>
               </div>
