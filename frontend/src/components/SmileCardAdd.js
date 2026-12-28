@@ -792,7 +792,7 @@ function SmileCardAdd() {
                           <option value="">All TLs (Unassigned)</option>
                           {tlApprovers.map((u) => (
                             <option key={u._id} value={u._id}>
-                              {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                              {u.name}
                             </option>
                           ))}
                         </select>
@@ -826,7 +826,7 @@ function SmileCardAdd() {
                           <option value="">All GLs (Unassigned)</option>
                           {glApprovers.map((u) => (
                             <option key={u._id} value={u._id}>
-                              {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                              {u.name}
                             </option>
                           ))}
                         </select>

@@ -2,7 +2,6 @@ const catchAsyncError = require("../middleware/catchAsyncError");
 const UserModel = require("../mongoSchema/userModel");
 const ErrorHandler = require("../util/errorHandling");
 const { sendToken } = require("../util/sendToken");
-const { normalizeId, toUtcDayBoundary } = require("../util/verificationRouting");
 const jwt = require("jsonwebtoken")
 
 const ROLE_TO_LEVEL = {
@@ -163,7 +162,7 @@ exports.getApprovers = catchAsyncError(async (req, res, next) => {
   const rawUsers =
     query && typeof query.select === "function"
       ? await query
-          .select("_id name email role level isOnLeave leaveFrom leaveTo backupUser")
+          .select("_id name email role level")
           .sort({ name: 1 })
           .lean()
       : await query;
@@ -174,68 +173,9 @@ exports.getApprovers = catchAsyncError(async (req, res, next) => {
     email: u.email || null,
     role: u.role,
     level: u.level,
-    isOnLeave: Boolean(u.isOnLeave),
-    leaveFrom: u.leaveFrom || null,
-    leaveTo: u.leaveTo || null,
-    backupUser: u.backupUser || null,
   }));
 
   return res.status(200).json({ success: true, approvers });
-});
-
-exports.updateUserLeave = catchAsyncError(async (req, res, next) => {
-  const targetUserId = normalizeId(req.params.id);
-  const actorId = normalizeId(req.user?._id);
-
-  if (!targetUserId) {
-    return next(new ErrorHandler("Valid user id is required", 400));
-  }
-  if (!actorId || actorId !== targetUserId) {
-    return next(new ErrorHandler("Only PIC 1 can update their own leave and PIC 2 backup", 403));
-  }
-
-  const { isOnLeave, leaveFrom, leaveTo, backupUser } = req.body || {};
-  const enabled = isOnLeave === true || String(isOnLeave || "").trim().toLowerCase() === "true";
-  const parsedFrom = enabled && leaveFrom ? toUtcDayBoundary(leaveFrom, false) : null;
-  const parsedTo = enabled && leaveTo ? toUtcDayBoundary(leaveTo, true) : null;
-  const parsedBackup = normalizeId(backupUser);
-
-  if (parsedFrom && parsedTo && parsedFrom.getTime() > parsedTo.getTime()) {
-    return next(new ErrorHandler("Leave 'From' date cannot be after 'To' date", 400));
-  }
-  if (enabled && !parsedBackup) {
-    return next(new ErrorHandler("Please select PIC 2 (Backup) when marking On Leave", 400));
-  }
-  if (parsedBackup && parsedBackup === targetUserId) {
-    return next(new ErrorHandler("PIC 2 (Backup) cannot be the same as PIC 1", 400));
-  }
-
-  const targetUser = await UserModel.findById(targetUserId);
-  if (!targetUser) {
-    return next(new ErrorHandler("User not found", 404));
-  }
-
-  targetUser.isOnLeave = enabled;
-  targetUser.leaveFrom = parsedFrom;
-  targetUser.leaveTo = parsedTo;
-  targetUser.backupUser = parsedBackup || null;
-  await targetUser.save({ validateBeforeSave: false });
-
-  return res.status(200).json({
-    success: true,
-    message: enabled ? "Leave status updated" : "Leave status cleared",
-    user: {
-      _id: targetUser._id,
-      name: targetUser.name,
-      email: targetUser.email || null,
-      role: targetUser.role,
-      level: targetUser.level,
-      isOnLeave: Boolean(targetUser.isOnLeave),
-      leaveFrom: targetUser.leaveFrom || null,
-      leaveTo: targetUser.leaveTo || null,
-      backupUser: targetUser.backupUser || null,
-    },
-  });
 });
 
 exports.deleteUser = catchAsyncError(async (req, res, next) => {

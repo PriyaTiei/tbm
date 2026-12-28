@@ -814,6 +814,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const jwt = require("jsonwebtoken");
 const catchAsyncError = require("../middleware/catchAsyncError");
 const HeadModel = require("../mongoSchema/chekItemModel");
 const ApiFeatureHead = require("../util/apiFeatureHead");
@@ -827,6 +828,16 @@ const parseOptionalUserId = (value) => normalizeId(value);
 
 const isBooleanTrue = (value) =>
   value === true || String(value || "").trim().toLowerCase() === "true";
+
+function extractRequestToken(req) {
+  const cookieToken = req.cookies?.token;
+  if (cookieToken) return String(cookieToken).trim();
+  const authHeader = req.headers?.authorization || "";
+  if (typeof authHeader === "string" && authHeader.toLowerCase().startsWith("bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  return "";
+}
 
 const IMAGE_UPLOAD_DIR = path.resolve(path.join(__dirname, "../public/images"));
 
@@ -1337,20 +1348,85 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     amPic2,
   } = req.body;
 
+  // Load existing card before validating PIC 2 delegation permissions
+  const doc = await HeadModel.findById(_id);
+
+  if (!doc) {
+    return next(new ErrorHandler("could not find Item", 404));
+  }
+
+  const existingTlPic1 = parseOptionalUserId(doc.tlPic1);
+  const existingTlPic2 = parseOptionalUserId(doc.tlPic2);
+  const existingGlPic1 = parseOptionalUserId(doc.glPic1);
+  const existingGlPic2 = parseOptionalUserId(doc.glPic2);
+
   const parsedTlVerify = tlVerify !== undefined ? isBooleanTrue(tlVerify) : undefined;
   const parsedGlVerify = glVerify !== undefined ? isBooleanTrue(glVerify) : undefined;
   const parsedAmVerify = amVerify !== undefined ? isBooleanTrue(amVerify) : undefined;
-  const parsedTlPic1 = tlPic1 !== undefined ? (parsedTlVerify === false ? null : parseOptionalUserId(tlPic1)) : undefined;
-  const parsedTlPic2 = tlPic2 !== undefined ? (parsedTlVerify === false ? null : parseOptionalUserId(tlPic2)) : undefined;
-  const parsedGlPic1 = glPic1 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic1)) : undefined;
-  const parsedGlPic2 = glPic2 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic2)) : undefined;
+  const effectiveTlVerify = parsedTlVerify !== undefined ? parsedTlVerify : Boolean(doc.tlVerify);
+  const effectiveGlVerify = parsedGlVerify !== undefined ? parsedGlVerify : Boolean(doc.glVerify);
+
+  const parsedTlPic1 = tlPic1 !== undefined ? (effectiveTlVerify === false ? null : parseOptionalUserId(tlPic1)) : undefined;
+  const parsedTlPic2 = tlPic2 !== undefined ? (effectiveTlVerify === false ? null : parseOptionalUserId(tlPic2)) : undefined;
+  const parsedGlPic1 = glPic1 !== undefined ? (effectiveGlVerify === false ? null : parseOptionalUserId(glPic1)) : undefined;
+  const parsedGlPic2 = glPic2 !== undefined ? (effectiveGlVerify === false ? null : parseOptionalUserId(glPic2)) : undefined;
   const parsedAmPic1 = amPic1 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic1)) : undefined;
   const parsedAmPic2 = amPic2 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic2)) : undefined;
 
-  if (parsedTlPic1 && parsedTlPic2 && parsedTlPic1 === parsedTlPic2) {
+  const isTlPic2Changed = parsedTlPic2 !== undefined && parsedTlPic2 !== existingTlPic2;
+  const isGlPic2Changed = parsedGlPic2 !== undefined && parsedGlPic2 !== existingGlPic2;
+
+  if (isTlPic2Changed || isGlPic2Changed) {
+    const token = extractRequestToken(req);
+    if (!token) {
+      return next(new ErrorHandler("Authentication required to update PIC 2", 401));
+    }
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch (err) {
+      return next(new ErrorHandler("Invalid token", 401));
+    }
+    const actorId = parseOptionalUserId(decoded?.id || decoded?._id);
+
+    if (isTlPic2Changed) {
+      if (!existingTlPic1 || !actorId || actorId !== existingTlPic1) {
+        return next(new ErrorHandler("Only TL PIC 1 can select or change TL PIC 2", 403));
+      }
+      if (parsedTlPic2 && parsedTlPic2 === existingTlPic1) {
+        return next(new ErrorHandler("TL PIC 1 and TL PIC 2 cannot be the same user", 400));
+      }
+    }
+
+    if (isGlPic2Changed) {
+      if (!existingGlPic1 || !actorId || actorId !== existingGlPic1) {
+        return next(new ErrorHandler("Only GL PIC 1 can select or change GL PIC 2", 403));
+      }
+      if (parsedGlPic2 && parsedGlPic2 === existingGlPic1) {
+        return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
+      }
+    }
+  }
+
+  const effectiveTlPic1 = parsedTlPic1 !== undefined ? parsedTlPic1 : existingTlPic1;
+  const finalTlPic2 =
+    parsedTlPic2 !== undefined
+      ? parsedTlPic2
+      : parsedTlVerify === false
+      ? null
+      : existingTlPic2;
+  const effectiveGlPic1 = parsedGlPic1 !== undefined ? parsedGlPic1 : existingGlPic1;
+  const finalGlPic2 =
+    parsedGlPic2 !== undefined
+      ? parsedGlPic2
+      : parsedGlVerify === false
+      ? null
+      : existingGlPic2;
+
+  if (effectiveTlPic1 && finalTlPic2 && effectiveTlPic1 === finalTlPic2) {
     return next(new ErrorHandler("TL PIC 1 and TL PIC 2 cannot be the same user", 400));
   }
-  if (parsedGlPic1 && parsedGlPic2 && parsedGlPic1 === parsedGlPic2) {
+  if (effectiveGlPic1 && finalGlPic2 && effectiveGlPic1 === finalGlPic2) {
     return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
   }
   if (parsedAmPic1 && parsedAmPic2 && parsedAmPic1 === parsedAmPic2) {
@@ -1361,13 +1437,6 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
   const intW = parseScheduleIntArray(w);
   const intM = parseScheduleIntArray(m);
   const intY = parseScheduleIntArray(y);
-
-  // save in mongo db
-  const doc = await HeadModel.findById(_id);
-
-  if (!doc) {
-    return next(new ErrorHandler("could not find Item", 404));
-  }
 
   const jsonMSpec = parseMSpec(m_spec);
   const updatePayload = {
@@ -1406,9 +1475,9 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     glVerify,
     ...(amVerify !== undefined ? { amVerify } : {}),
     ...(parsedTlPic1 !== undefined ? { tlPic1: parsedTlPic1 } : {}),
-    ...(parsedTlPic2 !== undefined ? { tlPic2: parsedTlPic2 } : {}),
+    ...(parsedTlPic2 !== undefined ? { tlPic2: parsedTlPic2 } : parsedTlVerify === false ? { tlPic2: null } : {}),
     ...(parsedGlPic1 !== undefined ? { glPic1: parsedGlPic1 } : {}),
-    ...(parsedGlPic2 !== undefined ? { glPic2: parsedGlPic2 } : {}),
+    ...(parsedGlPic2 !== undefined ? { glPic2: parsedGlPic2 } : parsedGlVerify === false ? { glPic2: null } : {}),
     ...(parsedAmPic1 !== undefined ? { amPic1: parsedAmPic1 } : {}),
     ...(parsedAmPic2 !== undefined ? { amPic2: parsedAmPic2 } : {}),
     updatedAt: new Date(),
@@ -1673,18 +1742,13 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
   const insertGlVerify = isBooleanTrue(glVerify);
   const insertAmVerify = isBooleanTrue(amVerify);
   const insertTlPic1 = insertTlVerify ? parseOptionalUserId(tlPic1) : null;
-  const insertTlPic2 = insertTlVerify ? parseOptionalUserId(tlPic2) : null;
+  // PIC 2 can only be delegated by PIC 1 when modifying an existing card
+  const insertTlPic2 = null;
   const insertGlPic1 = insertGlVerify ? parseOptionalUserId(glPic1) : null;
-  const insertGlPic2 = insertGlVerify ? parseOptionalUserId(glPic2) : null;
+  const insertGlPic2 = null;
   const insertAmPic1 = insertAmVerify ? parseOptionalUserId(amPic1) : null;
   const insertAmPic2 = insertAmVerify ? parseOptionalUserId(amPic2) : null;
 
-  if (insertTlPic1 && insertTlPic2 && insertTlPic1 === insertTlPic2) {
-    return next(new ErrorHandler("TL PIC 1 and TL PIC 2 cannot be the same user", 400));
-  }
-  if (insertGlPic1 && insertGlPic2 && insertGlPic1 === insertGlPic2) {
-    return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
-  }
   if (insertAmPic1 && insertAmPic2 && insertAmPic1 === insertAmPic2) {
     return next(new ErrorHandler("AM PIC 1 and AM PIC 2 cannot be the same user", 400));
   }
