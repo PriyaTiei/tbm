@@ -536,8 +536,8 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
             </button>
           )}
 
-          {/* Raise Card Button (Level >= 100) */}
-          {level >= 100 && (
+          {/* Raise Card Button (AM / Admin: Level >= 40) */}
+          {level >= 40 && (
             <button
               type="button"
               className="btn btn-sm btn-info text-white d-inline-flex align-items-center gap-1 px-1.5 py-0.5 rounded shadow-xs"
@@ -555,8 +555,8 @@ function AbnormilityDoc({ item, index, fromDateSt, toDateSt }) {
             </button>
           )}
 
-          {/* Delete Button (Admin Only: Level >= 100) */}
-          {level >= 100 && (
+          {/* Delete Button (AM / Admin: Level >= 40) */}
+          {level >= 40 && (
             <button
               type="button"
               className="btn btn-sm btn-outline-danger d-inline-flex align-items-center justify-content-center p-0 rounded-circle shadow-xs"

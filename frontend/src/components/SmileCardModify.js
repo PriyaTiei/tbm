@@ -509,7 +509,7 @@ function SmileCardDetails({ list, image, setImage }) {
                 options={optionsLine}
                 value={optionsLine.find((o) => o.value === lineNew) || { value: lineNew, label: isUtilityOrFacility ? lineNew : `${lineNew} line` }}
                 onChange={(e) => setLineNew(e.value)}
-                isDisabled={level >= 100 ? false : true}
+                isDisabled={level >= 40 ? false : true}
               />
             </div>
           </div>
@@ -527,7 +527,7 @@ function SmileCardDetails({ list, image, setImage }) {
                 list="equipmentSuggestionsModify"
                 value={processNoNew}
                 onChange={(e) => setProcessNoNew(e.target.value)}
-                disabled={level >= 100 ? false : true}
+                disabled={level >= 40 ? false : true}
                 required
               />
               {masterMap?.[lineNew] && (
@@ -638,7 +638,7 @@ function SmileCardDetails({ list, image, setImage }) {
                       : (isUtilityOrFacility ? "Vendor" : "Production Dept"),
                   }
                 }
-                isDisabled={level >= 100 ? false : true}
+                isDisabled={level >= 40 ? false : true}
                 onChange={(e) => setPSNew(e.value)}
               />
             </div>
@@ -682,7 +682,7 @@ function SmileCardDetails({ list, image, setImage }) {
                 options={optionsGroup}
                 defaultValue={{ value: groupNew, label: groupNew != "undefined" ? `${groupNew} Group` : "" }}
                 onChange={(e) => setGroupNew(e.value)}
-                isDisabled={level >= 100 ? false : true}
+                isDisabled={level >= 40 ? false : true}
               />
             </div>
 

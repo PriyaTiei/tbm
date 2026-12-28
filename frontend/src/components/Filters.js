@@ -987,7 +987,7 @@ function Filters() {
             )}
 
             {/* Holiday List */}
-            {level >= 100 && (
+            {level >= 40 && (
               <Link to="/holidays" style={{ textDecoration: "none" }}>
                 <button
                   type="button"

@@ -173,7 +173,7 @@ function CardDoc({ item, fromDateSt, toDateSt }) {
       </td>
 
       <td>
-        {level >= 100 ? (
+        {level >= 40 ? (
           <button
             className="btn btn-sm btn-outline-danger"
             onClick={deleteConfirmation}

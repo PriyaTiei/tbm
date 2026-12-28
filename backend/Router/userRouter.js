@@ -22,15 +22,15 @@ userRouter.route("/logout").get(logout);
 userRouter.route("/approvers").get(getApprovers);
 userRouter.route("/:id/leave").put(isAuthenticated, updateUserLeave);
 
-//admin routes
+//admin & AM routes
 userRouter
   .route("/admin/create")
-  .post(isAuthenticated, authorizedRole("admin"), createUser);
+  .post(isAuthenticated, authorizedRole("admin", "am"), createUser);
 userRouter
   .route("/admin/getusers")
-  .get(isAuthenticated, authorizedRole("admin"), getUsers);
+  .get(isAuthenticated, authorizedRole("admin", "am"), getUsers);
 userRouter
   .route("/admin/delete/:id")
-  .delete(isAuthenticated, authorizedRole("admin"), deleteUser);
+  .delete(isAuthenticated, authorizedRole("admin", "am"), deleteUser);
 
 module.exports = userRouter;
