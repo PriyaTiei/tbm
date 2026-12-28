@@ -2,8 +2,9 @@ import React from "react";
 import Modal from "react-bootstrap/Modal";
 import "./raiseCard.css";
 import "./trend.css";
+import PdfAttachmentList from "./common/PdfAttachmentList";
 
-function ModalForm({ showModal, setShowModal, image }) {
+function ModalForm({ showModal, setShowModal, image, pdfs }) {
   const handleClose = () => {
     setShowModal(false);
   };
@@ -24,7 +25,7 @@ function ModalForm({ showModal, setShowModal, image }) {
         }}
       >
         <div
-          style={{ height: "100%", width: "100%" }}
+          style={{ height: pdfs && pdfs.length > 0 ? "85%" : "100%", width: "100%" }}
           className="d-flex justify-content-center align-item-center "
           onClick={handleClose}
         >
@@ -35,6 +36,7 @@ function ModalForm({ showModal, setShowModal, image }) {
             onClick={(e) => e.stopPropagation()}
           />
         </div>
+        <PdfAttachmentList pdfs={pdfs} folder="pdfs" title="Reference PDFs" />
       </Modal.Body>
       {/* <Modal.Footer><div my-1></div></Modal.Footer> */}
     </Modal>

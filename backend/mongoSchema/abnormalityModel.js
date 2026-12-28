@@ -52,7 +52,9 @@ const abnormalityListSchema = new mongoose.Schema({
   },
   afterImage: {
     type: String,
-  }, 
+  },
+  beforePdfs: [{ type: String }],
+  afterPdfs: [{ type: String }],
   pS: {
     type: String,
   },

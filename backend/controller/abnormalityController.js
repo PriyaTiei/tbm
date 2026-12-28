@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const catchAsyncError = require("../middleware/catchAsyncError");
 
 const AbnormalityModel = require("../mongoSchema/abnormalityModel");
@@ -13,6 +15,45 @@ const ErrorHandler = require("../util/errorHandling");
 const { getStartDate, getEndDate } = require("../util/getISODate");
 
 const { ObjectId } = require("../util/getObjectType");
+
+const ABNORMALITY_PDF_UPLOAD_DIR = path.resolve(
+  path.join(__dirname, "../public/abnormalityPdf")
+);
+
+function parsePdfList(value) {
+  const list = Array.isArray(value)
+    ? value.map((item) => String(item || "").trim())
+    : value === undefined || value === null
+    ? []
+    : String(value)
+        .split(",")
+        .map((item) => item.trim());
+  return Array.from(
+    new Set(list.filter((item) => item && item !== "undefined" && item !== "null"))
+  );
+}
+
+function removeAbnormalityPdfFile(filename) {
+  const safeName = filename ? path.basename(String(filename).trim()) : "";
+  if (
+    !safeName ||
+    safeName === "." ||
+    safeName === ".." ||
+    safeName === "undefined" ||
+    safeName === "null"
+  ) {
+    return;
+  }
+  const filePath = path.resolve(ABNORMALITY_PDF_UPLOAD_DIR, safeName);
+  if (!filePath.startsWith(ABNORMALITY_PDF_UPLOAD_DIR + path.sep)) return;
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch (err) {
+    console.warn("Could not delete abnormality PDF from disk:", err.message);
+  }
+}
 
 exports.createAbnormality = catchAsyncError(async (req, res, next) => {
   console.log(
@@ -44,6 +85,10 @@ exports.createAbnormality = catchAsyncError(async (req, res, next) => {
     beforeImage,
 
     afterImage,
+
+    beforePdfs,
+
+    afterPdfs,
 
     pS,
 
@@ -77,12 +122,127 @@ exports.createAbnormality = catchAsyncError(async (req, res, next) => {
 
     afterImage,
 
+    beforePdfs: parsePdfList(beforePdfs),
+
+    afterPdfs: parsePdfList(afterPdfs),
+
     pS,
 
     m_spec,
   });
 
   return res.status(200).json({ success: true, abnormalityItem });
+});
+
+exports.uploadAbnormalityPdfs = catchAsyncError(async (req, res, next) => {
+  const beforeFiles = Array.isArray(req.files?.beforePdfs) ? req.files.beforePdfs : [];
+  const afterFiles = Array.isArray(req.files?.afterPdfs) ? req.files.afterPdfs : [];
+  const beforeFilenames = beforeFiles.map((f) => f.filename).filter(Boolean);
+  const afterFilenames = afterFiles.map((f) => f.filename).filter(Boolean);
+
+  if (beforeFilenames.length === 0 && afterFilenames.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "No PDF files uploaded",
+    });
+  }
+
+  const rawId = req.body ? req.body._id : undefined;
+  const _id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+
+  if (!_id || _id === "undefined" || _id === "null") {
+    return res.status(200).json({
+      success: true,
+      message: "PDF(s) uploaded successfully",
+      beforePdfs: beforeFilenames,
+      afterPdfs: afterFilenames,
+    });
+  }
+
+  try {
+    const existingDoc = await AbnormalityModel.findById(_id);
+    if (!existingDoc) {
+      [...beforeFilenames, ...afterFilenames].forEach(removeAbnormalityPdfFile);
+      return res.status(404).json({
+        success: false,
+        message: "Abnormality not found",
+      });
+    }
+
+    const updateFields = {};
+    if (beforeFilenames.length > 0) {
+      updateFields.beforePdfs = Array.from(
+        new Set([...parsePdfList(existingDoc.beforePdfs), ...beforeFilenames])
+      );
+    }
+    if (afterFilenames.length > 0) {
+      updateFields.afterPdfs = Array.from(
+        new Set([...parsePdfList(existingDoc.afterPdfs), ...afterFilenames])
+      );
+    }
+
+    await AbnormalityModel.findByIdAndUpdate(_id, updateFields, { new: true });
+
+    return res.status(200).json({
+      success: true,
+      message: "PDF(s) uploaded successfully",
+      beforePdfs: updateFields.beforePdfs ?? parsePdfList(existingDoc.beforePdfs),
+      afterPdfs: updateFields.afterPdfs ?? parsePdfList(existingDoc.afterPdfs),
+      uploaded: { beforePdfs: beforeFilenames, afterPdfs: afterFilenames },
+    });
+  } catch (error) {
+    [...beforeFilenames, ...afterFilenames].forEach(removeAbnormalityPdfFile);
+    console.error("Abnormality PDF upload error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Server error during PDF upload",
+      error: error.message,
+    });
+  }
+});
+
+exports.removeAbnormalityPdf = catchAsyncError(async (req, res, next) => {
+  const rawId = req.body?._id ?? req.query?._id ?? req.params?.id;
+  const rawFilename = req.body?.filename ?? req.query?.filename;
+  const type = String(req.body?.type ?? req.query?.type ?? "after").trim().toLowerCase();
+  const field = type === "before" ? "beforePdfs" : "afterPdfs";
+  const _id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+  const targets = parsePdfList(rawFilename);
+
+  if (!_id || _id === "undefined" || _id === "null") {
+    targets.forEach(removeAbnormalityPdfFile);
+    return res.status(200).json({
+      success: true,
+      message: "PDF removed successfully",
+    });
+  }
+
+  const existingDoc = await AbnormalityModel.findById(_id);
+  if (!existingDoc) {
+    return res.status(404).json({
+      success: false,
+      message: "Abnormality not found",
+    });
+  }
+  if (targets.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "PDF filename is required",
+    });
+  }
+
+  const targetSet = new Set(targets);
+  const remaining = parsePdfList(existingDoc[field]).filter(
+    (name) => !targetSet.has(name)
+  );
+  await AbnormalityModel.findByIdAndUpdate(_id, { [field]: remaining }, { new: true });
+  targets.forEach(removeAbnormalityPdfFile);
+
+  return res.status(200).json({
+    success: true,
+    message: "PDF removed successfully",
+    [field]: remaining,
+  });
 });
 
 exports.uploadAbnormalityImages = catchAsyncError(async (req, res, next) => {
@@ -228,6 +388,8 @@ exports.updateAbnormality = catchAsyncError(async (req, res, next) => {
     user,
     beforeImage,
     afterImage,
+    beforePdfs,
+    afterPdfs,
     m_spec,
   } = req.body;
 
@@ -251,6 +413,12 @@ exports.updateAbnormality = catchAsyncError(async (req, res, next) => {
 
   if (afterImage !== undefined && afterImage !== null && afterImage !== "") {
     abnormalityItem.afterImage = afterImage;
+  }
+  if (beforePdfs !== undefined) {
+    abnormalityItem.beforePdfs = parsePdfList(beforePdfs);
+  }
+  if (afterPdfs !== undefined) {
+    abnormalityItem.afterPdfs = parsePdfList(afterPdfs);
   }
 
   await abnormalityItem.save({ validateBeforeSave: false });
