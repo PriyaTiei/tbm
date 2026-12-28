@@ -83,8 +83,8 @@ function resolveRoleAndLevel(roleInput, levelInput) {
 function getRoleTitle(level, role) {
   if (level >= 100 || role === "admin") return "Admin (Full Access)";
   if (level >= 40 || role === "am") return "Assistant Manager (AM Verification)";
-  if (level >= 30 || role === "gl") return "Group Leader (GL Verification & Add Cards)";
-  if (level >= 10) return "Operator (Daily Inspection & Input)";
+  if (level >= 30 || role === "gl") return "Group Leader (GL Verification, Add & Modify Cards)";
+  if (level >= 10) return "Operator (Daily Inspection, Add & Modify Cards)";
   return "Viewer / Guest";
 }
 
