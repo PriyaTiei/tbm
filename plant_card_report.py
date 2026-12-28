@@ -4,9 +4,11 @@ Runs 7 days a week (including Saturday and Sunday):
 - Scorecard for yesterday (Inhouse pS=P and Vendor pS=S)
 - Last 3 days pending card details (from today - 3 days through yesterday)
 - Next 7 days upcoming scheduled cards (from today through today + 6 days, including weekends)
-- Sends 1 combined email per plant with an attached 2-sheet Excel workbook.
+- Conditional Pending Verification Queue (TL / GL / AM & PIC 1 / PIC 2) — included in the report
+  and emailed to specific TL/GL/AM approvers ONLY when they have queued approvals awaiting action.
 """
 
+from collections import defaultdict
 from datetime import datetime, timedelta
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
@@ -32,6 +34,7 @@ PLANT_SETTINGS = {
         "location_label": "Plant",
         "equipment_label": "Equipment",
         "excel_filename": "card_status_utility.xlsx",
+        "verify_roles": ["tl", "gl", "am"],
     },
     "FACILITY": {
         "title": "FACILITY",
@@ -41,12 +44,19 @@ PLANT_SETTINGS = {
         "location_label": "Area",
         "equipment_label": "Sub Area",
         "excel_filename": "card_status_facility.xlsx",
+        "verify_roles": ["gl", "am"],
     },
 }
 
 DEPT_LABELS = {
     "P": "Inhouse",
     "S": "Vendor",
+}
+
+ROLE_VERIFY_CFG = {
+    "tl": {"endpoint": "/reports/tlVerifyItems", "listKey": "tlList", "label": "Team Leader (TL)"},
+    "gl": {"endpoint": "/reports/glVerifyItems", "listKey": "glList", "label": "Group Leader (GL)"},
+    "am": {"endpoint": "/reports/amVerifyItems", "listKey": "amList", "label": "Assistant Manager (AM)"},
 }
 
 
@@ -113,6 +123,127 @@ def format_dept(ps_val):
     return DEPT_LABELS.get(code, code or "-")
 
 
+def approver_matches_role(user, role):
+    u_role = str(user.get("role") or "").strip().lower()
+    u_level = int(user.get("level") or 0)
+    if role == "tl":
+        return u_role == "tl" or (20 <= u_level < 30)
+    if role == "gl":
+        return u_role == "gl" or (30 <= u_level < 40)
+    if role == "am":
+        return u_role == "am" or (40 <= u_level < 100)
+    return False
+
+
+def fetch_verification_queue(server_url, verify_roles):
+    """Fetch queued approvals for TL/GL/AM grouped by PIC 1 / PIC 2 and per approver."""
+    approvers_res = safe_get_json(f"{server_url}/user/approvers")
+    approvers = approvers_res.get("approvers") or []
+    approvers_by_id = {str(u.get("_id")): u for u in approvers if u.get("_id")}
+
+    summary_counts = defaultdict(int)
+    detail_rows = []
+    per_approver_items = defaultdict(list)
+    seen_per_approver = defaultdict(set)
+
+    for role in verify_roles:
+        rcfg = ROLE_VERIFY_CFG.get(role)
+        if not rcfg:
+            continue
+        role_upper = role.upper()
+        seen_ids = set()
+
+        for ps_code in ("P", "S"):
+            res = safe_get_json(f"{server_url}{rcfg['endpoint']}", params={"ps": ps_code})
+            for entry in res.get(rcfg["listKey"]) or []:
+                entry_id = str(entry.get("_id") or "")
+                if entry_id and entry_id in seen_ids:
+                    continue
+                if entry_id:
+                    seen_ids.add(entry_id)
+
+                item = (entry.get("item") or [{}])[0] or {}
+                ds = entry.get("dailystatus") or {}
+                route_reason = entry.get("routeReason") or "unassigned"
+                pic1_id = str(entry.get("assignedPic1Id") or "").strip() or None
+                pic2_id = str(entry.get("assignedPic2Id") or "").strip() or None
+                pic1_name = entry.get("assignedPic1Name") or (approvers_by_id.get(pic1_id, {}).get("name") if pic1_id else None)
+                pic2_name = entry.get("assignedPic2Name") or (approvers_by_id.get(pic2_id, {}).get("name") if pic2_id else None)
+
+                if route_reason == "pic2_delegated" and pic2_id:
+                    active_label = f"{pic2_name or pic2_id} (PIC 2)"
+                    target_ids = [pic2_id]
+                    assignment_note = f"PIC 2 (Delegated by {pic1_name or 'PIC 1'})"
+                elif pic1_id:
+                    active_label = f"{pic1_name or pic1_id} (PIC 1)"
+                    target_ids = [pic1_id]
+                    assignment_note = f"PIC 1 ({pic1_name or pic1_id})"
+                else:
+                    active_label = f"All {role_upper}s (Unassigned)"
+                    target_ids = [
+                        str(u["_id"])
+                        for u in approvers
+                        if u.get("_id") and approver_matches_role(u, role)
+                    ]
+                    assignment_note = f"All {role_upper}s"
+
+                summary_key = (
+                    role_upper,
+                    pic1_name or f"All {role_upper}s",
+                    pic2_name or "--",
+                    active_label,
+                )
+                summary_counts[summary_key] += 1
+
+                row = {
+                    "role": role_upper,
+                    "roleLabel": rcfg["label"],
+                    "dept": format_dept(item.get("pS") or ps_code),
+                    "line": item.get("line") or "-",
+                    "processNo": item.get("processNo") or "-",
+                    "cardNo": item.get("cardNo") or "-",
+                    "workDetail": item.get("workDetail") or "-",
+                    "entryFor": ds.get("entryFor") or entry.get("entryFor") or "-",
+                    "result": entry.get("result") or ds.get("result") or "-",
+                    "pic1Name": pic1_name or f"All {role_upper}s",
+                    "pic2Name": pic2_name or "--",
+                    "activeVerifier": active_label,
+                    "assignmentNote": assignment_note,
+                }
+                detail_rows.append(row)
+
+                dedupe_item_key = (role_upper, entry_id or f"{row['entryFor']}|{row['line']}|{row['workDetail']}")
+                for uid in target_ids:
+                    if uid in approvers_by_id and dedupe_item_key not in seen_per_approver[uid]:
+                        seen_per_approver[uid].add(dedupe_item_key)
+                        per_approver_items[uid].append(row)
+
+    role_order = {"TL": 1, "GL": 2, "AM": 3}
+    pic_summary = [
+        (r, p1, p2, act, cnt)
+        for (r, p1, p2, act), cnt in sorted(
+            summary_counts.items(),
+            key=lambda kv: (role_order.get(kv[0][0], 9), -kv[1], kv[0][3]),
+        )
+    ]
+
+    per_approver_list = []
+    for uid, items in per_approver_items.items():
+        if not items:
+            continue
+        user_doc = approvers_by_id[uid]
+        per_approver_list.append({
+            "user": user_doc,
+            "items": sorted(items, key=lambda r: (role_order.get(r["role"], 9), str(r["entryFor"]), r["line"])),
+        })
+
+    return {
+        "pic_summary": pic_summary,
+        "detail_rows": detail_rows,
+        "per_approver": per_approver_list,
+    }
+
+
 def fetch_dept_scorecard(server_url, target_dt, ps_code, all_lines):
     """Build [(line, total, ok, ng, pending), ...] for one department (P or S) on target_dt."""
     dw = js_weekday(target_dt)
@@ -170,7 +301,6 @@ def extract_pending_rows(pending_res):
         for proc in line_block.get("processList") or []:
             proc_name = proc.get("processNo") or ""
             for entry in proc.get("processData") or []:
-                # Live computeLivePendingData format uses singular `checkItem`
                 if "checkItem" in entry and isinstance(entry.get("checkItem"), dict):
                     ci = entry["checkItem"]
                     raw_last = entry.get("lastCompletedDate") or "N/A"
@@ -192,7 +322,6 @@ def extract_pending_rows(pending_res):
                         "latestActualValue": entry.get("latestActualValue") or "N/A",
                         "lastCompletedDate": last_date,
                     })
-                # Legacy schema fallback (`checkitems` array + `itemSpec`)
                 elif isinstance(entry.get("checkitems"), list) and entry["checkitems"]:
                     ci = entry["checkitems"][0]
                     spec_doc = entry.get("itemSpec") or {}
@@ -290,13 +419,12 @@ def write_styled_header(ws, headers, widths):
         cell.font = header_font
         cell.fill = header_fill
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        col_letter = cell.column_letter
-        ws.column_dimensions[col_letter].width = widths[idx - 1]
+        ws.column_dimensions[cell.column_letter].width = widths[idx - 1]
     ws.freeze_panes = "A2"
 
 
-def build_excel_workbook(cfg, pending_rows, upcoming_rows, output_path):
-    """Write a 2-sheet Excel workbook: Pending (Last 3 Days) and Upcoming (Next 7 Days)."""
+def build_excel_workbook(cfg, pending_rows, upcoming_rows, verify_detail_rows, output_path):
+    """Write Excel workbook with Pending, Upcoming 7d, and (when queued) Pending Verifications."""
     wb = Workbook()
     loc_label = cfg["location_label"].upper()
     eq_label = cfg["equipment_label"].upper()
@@ -323,19 +451,9 @@ def build_excel_workbook(cfg, pending_rows, upcoming_rows, output_path):
 
     for idx, r in enumerate(pending_rows, start=1):
         vals = [
-            idx,
-            r["pendingDate"],
-            r["daysOld"],
-            r["dept"],
-            r["line"],
-            r["processNo"],
-            r["cardNo"],
-            r["workDetail"],
-            r["frequency"],
-            r["measurement"],
-            r["standardValue"],
-            r["latestActualValue"],
-            r["lastCompletedDate"],
+            idx, r["pendingDate"], r["daysOld"], r["dept"], r["line"], r["processNo"],
+            r["cardNo"], r["workDetail"], r["frequency"], r["measurement"],
+            r["standardValue"], r["latestActualValue"], r["lastCompletedDate"],
         ]
         for col_idx, val in enumerate(vals, start=1):
             c = ws_pending.cell(row=idx + 1, column=col_idx, value=val)
@@ -364,17 +482,8 @@ def build_excel_workbook(cfg, pending_rows, upcoming_rows, output_path):
 
     for idx, r in enumerate(upcoming_rows, start=1):
         vals = [
-            idx,
-            r["scheduledDate"],
-            r["dayName"],
-            r["dept"],
-            r["line"],
-            r["processNo"],
-            r["cardNo"],
-            r["workDetail"],
-            r["frequency"],
-            r["criterion"],
-            r["tool"],
+            idx, r["scheduledDate"], r["dayName"], r["dept"], r["line"], r["processNo"],
+            r["cardNo"], r["workDetail"], r["frequency"], r["criterion"], r["tool"],
         ]
         for col_idx, val in enumerate(vals, start=1):
             c = ws_upcoming.cell(row=idx + 1, column=col_idx, value=val)
@@ -383,6 +492,38 @@ def build_excel_workbook(cfg, pending_rows, upcoming_rows, output_path):
                 vertical="center",
                 wrap_text=True,
             )
+
+    # Only include Pending Verifications sheet when TL/GL/AM actually have queued items
+    if verify_detail_rows:
+        ws_verify = wb.create_sheet("Pending Verifications")
+        verify_headers = [
+            "SL NO",
+            "STAGE (ROLE)",
+            "DATE",
+            "DEPARTMENT",
+            loc_label,
+            eq_label,
+            "WORK DETAIL",
+            "RESULT",
+            "PIC 1",
+            "PIC 2",
+            "ACTIVE VERIFIER",
+        ]
+        verify_widths = [8, 14, 13, 13, 24, 24, 34, 10, 20, 20, 24]
+        write_styled_header(ws_verify, verify_headers, verify_widths)
+
+        for idx, r in enumerate(verify_detail_rows, start=1):
+            vals = [
+                idx, r["role"], r["entryFor"], r["dept"], r["line"], r["processNo"],
+                r["workDetail"], r["result"], r["pic1Name"], r["pic2Name"], r["activeVerifier"],
+            ]
+            for col_idx, val in enumerate(vals, start=1):
+                c = ws_verify.cell(row=idx + 1, column=col_idx, value=val)
+                c.alignment = Alignment(
+                    horizontal="center" if col_idx in (1, 2, 3, 4, 8) else "left",
+                    vertical="center",
+                    wrap_text=True,
+                )
 
     wb.save(output_path)
     return output_path
@@ -432,6 +573,30 @@ def render_upcoming_summary_html(day_summary):
     )
 
 
+def render_verification_queue_html(pic_summary, total_queued):
+    if not pic_summary:
+        return ""
+    body_rows = []
+    for role_code, pic1_name, pic2_name, active_label, cnt in pic_summary:
+        body_rows.append(
+            f"<tr>"
+            f"<td style='text-align:center;font-weight:bold'>{html.escape(role_code)}</td>"
+            f"<td>{html.escape(pic1_name)}</td>"
+            f"<td>{html.escape(pic2_name)}</td>"
+            f"<td>{html.escape(active_label)}</td>"
+            f"<td style='text-align:center;font-weight:bold;color:#b45309'>{cnt}</td>"
+            f"</tr>"
+        )
+    return (
+        f"<h3>5. Pending Verification Queue (Total Waiting: {total_queued})</h3>"
+        "<table>"
+        "<thead><tr><th>Role</th><th>PIC 1</th><th>PIC 2</th><th>Assigned To Verify</th><th>Queued</th></tr></thead>"
+        f"<tbody>{''.join(body_rows)}</tbody>"
+        "</table>"
+        "<p><em>Full item details are in the attached Excel tab <strong>\"Pending Verifications\"</strong>.</em></p>"
+    )
+
+
 def build_combined_email_html(
     cfg,
     yesterday_str,
@@ -442,6 +607,7 @@ def build_combined_email_html(
     pending_rows,
     upcoming_rows,
     day_summary,
+    verify_queue,
 ):
     plant_title = cfg["title"]
     loc_label = cfg["location_label"]
@@ -451,6 +617,9 @@ def build_combined_email_html(
     inhouse_html = render_scorecard_table_html(loc_label, inhouse_rows)
     vendor_html = render_scorecard_table_html(loc_label, vendor_rows)
     upcoming_html = render_upcoming_summary_html(day_summary)
+    verify_html = render_verification_queue_html(
+        verify_queue["pic_summary"], len(verify_queue["detail_rows"])
+    )
 
     return f"""\
 <html>
@@ -458,10 +627,10 @@ def build_combined_email_html(
 <style>
   body {{ font-family: Arial, sans-serif; color: #1e293b; font-size: 13px; }}
   h3 {{ margin: 16px 0 6px 0; color: #0f172a; font-size: 14px; }}
-  table {{ border-collapse: collapse; width: 100%; max-width: 720px; margin-bottom: 12px; }}
+  table {{ border-collapse: collapse; width: 100%; max-width: 760px; margin-bottom: 12px; }}
   th, td {{ border: 1px solid #475569; padding: 6px 8px; text-align: left; }}
   th {{ background-color: #e2e8f0; color: #0f172a; }}
-  .box {{ background: #f8fafc; border: 1px solid #cbd5e1; padding: 10px 12px; max-width: 700px; margin: 12px 0; }}
+  .box {{ background: #f8fafc; border: 1px solid #cbd5e1; padding: 10px 12px; max-width: 740px; margin: 12px 0; }}
 </style>
 </head>
 <body>
@@ -487,6 +656,65 @@ def build_combined_email_html(
   <p>Total Upcoming Scheduled Checks (Next 7 Days): <strong>{len(upcoming_rows)}</strong><br>
   <em>Full list of cards to note down is in the attached Excel tab <strong>"Upcoming (Next 7 Days)"</strong>.</em></p>
 
+  {verify_html}
+
+  <p>Thank You,<br>MNT-MES</p>
+</body>
+</html>
+"""
+
+
+def build_verifier_alert_html(cfg, user_doc, items):
+    loc_label = cfg["location_label"]
+    eq_label = cfg["equipment_label"]
+    name = html.escape(str(user_doc.get("name") or "Approver"))
+    plant_title = html.escape(cfg["title"])
+
+    rows_html = []
+    for r in items:
+        res_style = "color:#b91c1c;font-weight:bold" if r["result"] == "NG" else "color:#15803d;font-weight:bold"
+        rows_html.append(
+            f"<tr>"
+            f"<td style='text-align:center;font-weight:bold'>{html.escape(r['role'])}</td>"
+            f"<td style='text-align:center'>{html.escape(str(r['entryFor']))}</td>"
+            f"<td style='text-align:center'>{html.escape(r['dept'])}</td>"
+            f"<td>{html.escape(r['line'])}</td>"
+            f"<td>{html.escape(r['processNo'])}</td>"
+            f"<td>{html.escape(r['workDetail'])}</td>"
+            f"<td style='text-align:center;{res_style}'>{html.escape(str(r['result']))}</td>"
+            f"<td>{html.escape(r['assignmentNote'])}</td>"
+            f"</tr>"
+        )
+
+    return f"""\
+<html>
+<head>
+<style>
+  body {{ font-family: Arial, sans-serif; color: #1e293b; font-size: 13px; }}
+  table {{ border-collapse: collapse; width: 100%; max-width: 820px; margin: 12px 0; }}
+  th, td {{ border: 1px solid #475569; padding: 6px 8px; text-align: left; }}
+  th {{ background-color: #e2e8f0; color: #0f172a; }}
+</style>
+</head>
+<body>
+  <p>Hi {name},</p>
+  <p>You have <strong>{len(items)}</strong> queued TBM verification item(s) awaiting your approval in <strong>{plant_title}</strong>:</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Role</th>
+        <th>Date</th>
+        <th>Dept</th>
+        <th>{html.escape(loc_label)}</th>
+        <th>{html.escape(eq_label)}</th>
+        <th>Work Detail</th>
+        <th>Result</th>
+        <th>PIC Assignment</th>
+      </tr>
+    </thead>
+    <tbody>{''.join(rows_html)}</tbody>
+  </table>
+  <p>Please review and approve/comment on these items in the Verification portal.</p>
   <p>Thank You,<br>MNT-MES</p>
 </body>
 </html>
@@ -503,29 +731,29 @@ def parse_recipients(raw_value):
     return [addr.strip() for addr in items if addr and addr.strip()]
 
 
-def send_report_email(recipients, subject, html_body, attachment_path):
-    if not recipients:
-        raise ValueError("No email recipients configured.")
+def open_smtp_connection():
     if not config.password:
         raise RuntimeError("EMAIL_PASSWORD environment variable is not set.")
+    server = smtplib.SMTP(host=config.smtp, port=587)
+    server.starttls()
+    server.login(config.username, config.password)
+    return server
 
+
+def build_mime_message(recipients, subject, html_body, attachment_path=None):
     message = MIMEMultipart()
     message["From"] = config.from_email
     message["To"] = ", ".join(recipients)
     message["Subject"] = subject
     message.attach(MIMEText(html_body, "html"))
 
-    filename = os.path.basename(attachment_path)
-    with open(attachment_path, "rb") as fh:
-        file_part = MIMEApplication(fh.read(), Name=filename)
-    file_part["Content-Disposition"] = f'attachment; filename="{filename}"'
-    message.attach(file_part)
-
-    server = smtplib.SMTP(host=config.smtp, port=587)
-    server.starttls()
-    server.login(config.username, config.password)
-    server.send_message(message)
-    server.quit()
+    if attachment_path:
+        filename = os.path.basename(attachment_path)
+        with open(attachment_path, "rb") as fh:
+            file_part = MIMEApplication(fh.read(), Name=filename)
+        file_part["Content-Disposition"] = f'attachment; filename="{filename}"'
+        message.attach(file_part)
+    return message
 
 
 def parse_cli_args(argv):
@@ -580,8 +808,16 @@ def run_plant_report(plant_key, argv=None):
     all_machines_res = safe_get_json(f"{server_url}/head/allMachineList")
     upcoming_rows, day_summary = collect_upcoming_week(all_machines_res, today, num_days=7)
 
-    excel_path = build_excel_workbook(cfg, pending_rows, upcoming_rows, cfg["excel_filename"])
-    print(f"[{cfg['title']}] Saved workbook: {excel_path} (Pending: {len(pending_rows)}, Upcoming 7d: {len(upcoming_rows)})")
+    verify_queue = fetch_verification_queue(server_url, cfg["verify_roles"])
+    verify_detail_rows = verify_queue["detail_rows"]
+
+    excel_path = build_excel_workbook(
+        cfg, pending_rows, upcoming_rows, verify_detail_rows, cfg["excel_filename"]
+    )
+    print(
+        f"[{cfg['title']}] Saved workbook: {excel_path} "
+        f"(Pending: {len(pending_rows)}, Upcoming 7d: {len(upcoming_rows)}, Verify Queue: {len(verify_detail_rows)})"
+    )
 
     html_body = build_combined_email_html(
         cfg=cfg,
@@ -593,28 +829,70 @@ def run_plant_report(plant_key, argv=None):
         pending_rows=pending_rows,
         upcoming_rows=upcoming_rows,
         day_summary=day_summary,
+        verify_queue=verify_queue,
     )
 
     subject = f"{cfg['title']} Daily TBM Activity Report ({yesterday.strftime('%d-%m-%Y')})"
+
+    send_verifier_alerts = getattr(config, "send_verifier_alerts", True)
+    verifier_targets = [
+        entry
+        for entry in verify_queue["per_approver"]
+        if entry["items"] and str(entry["user"].get("email") or "").strip()
+    ]
 
     if opts["dry_run"] or opts["no_email"]:
         preview_path = f"email_preview_{key.lower()}.html"
         with open(preview_path, "w", encoding="utf-8") as fh:
             fh.write(html_body)
-        print(f"[{cfg['title']}] Dry-run/No-email mode: saved preview to {preview_path} (Recipients: {', '.join(recipients)})")
+        print(
+            f"[{cfg['title']}] Dry-run/No-email mode: saved preview to {preview_path} "
+            f"(Recipients: {', '.join(recipients)}; Verifier alerts queued: {len(verifier_targets)})"
+        )
         return {
             "excel_path": excel_path,
             "preview_path": preview_path,
             "pending_count": len(pending_rows),
             "upcoming_count": len(upcoming_rows),
+            "verify_queue_count": len(verify_detail_rows),
+            "verifier_emails_sent": 0,
             "sent": False,
         }
 
-    send_report_email(recipients, subject, html_body, excel_path)
-    print(f"[{cfg['title']}] Email sent to: {', '.join(recipients)}")
+    if not recipients:
+        raise ValueError("No email recipients configured.")
+
+    server = open_smtp_connection()
+    verifier_emails_sent = 0
+    try:
+        main_msg = build_mime_message(recipients, subject, html_body, attachment_path=excel_path)
+        server.send_message(main_msg)
+        print(f"[{cfg['title']}] Main report email sent to: {', '.join(recipients)}")
+
+        # Only email TL / GL / AM approvers who actually have >= 1 queued item awaiting their approval
+        if send_verifier_alerts and verifier_targets:
+            for entry in verifier_targets:
+                u = entry["user"]
+                items = entry["items"]
+                to_addr = str(u["email"]).strip()
+                roles_str = "/".join(sorted({r["role"] for r in items}))
+                v_subject = (
+                    f"{cfg['title']} Pending Verification Reminder — "
+                    f"{len(items)} item(s) awaiting your {roles_str} approval"
+                )
+                v_html = build_verifier_alert_html(cfg, u, items)
+                v_msg = build_mime_message([to_addr], v_subject, v_html)
+                server.send_message(v_msg)
+                verifier_emails_sent += 1
+                print(f"[{cfg['title']}] Sent {roles_str} reminder ({len(items)} items) to {u.get('name')} <{to_addr}>")
+    finally:
+        server.quit()
+
     return {
         "excel_path": excel_path,
         "pending_count": len(pending_rows),
         "upcoming_count": len(upcoming_rows),
+        "verify_queue_count": len(verify_detail_rows),
+        "verifier_emails_sent": verifier_emails_sent,
         "sent": True,
     }
