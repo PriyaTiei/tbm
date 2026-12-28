@@ -9,6 +9,7 @@ const ROLE_TO_LEVEL = {
   admin: 100,
   am: 40,
   gl: 30,
+  tl: 20,
   operator: 10,
   user: 10,
 };
@@ -25,6 +26,7 @@ const resolveUserRoleAndLevel = (roleInput, levelInput) => {
     if (level >= 100) role = "admin";
     else if (level >= 40) role = "am";
     else if (level >= 30) role = "gl";
+    else if (level >= 20) role = "tl";
     else role = "user";
   }
 
@@ -43,13 +45,6 @@ exports.createUser = catchAsyncError(async (req, res, next) => {
         "Entered password & Confirm password should be same",
         400
       )
-    );
-  }
-
-  const normalizedRole = String(role || "").trim().toLowerCase();
-  if (normalizedRole === "tl" || normalizedRole === "teamleader" || normalizedRole === "team lead") {
-    return next(
-      new ErrorHandler("TL role is not supported; please use GL or AM", 400)
     );
   }
 
@@ -134,7 +129,14 @@ exports.getUsers = catchAsyncError(async (req, res, next) => {
 exports.getApprovers = catchAsyncError(async (req, res, next) => {
   const roleParam = String(req.query.role || "").trim().toLowerCase();
   let filter;
-  if (roleParam === "gl") {
+  if (roleParam === "tl") {
+    filter = {
+      $or: [
+        { role: "tl" },
+        { level: { $gte: 20, $lt: 30 } },
+      ],
+    };
+  } else if (roleParam === "gl") {
     filter = {
       $or: [
         { role: "gl" },
@@ -151,8 +153,8 @@ exports.getApprovers = catchAsyncError(async (req, res, next) => {
   } else {
     filter = {
       $or: [
-        { role: { $in: ["gl", "am"] } },
-        { level: { $gte: 30, $lt: 100 } },
+        { role: { $in: ["tl", "gl", "am"] } },
+        { level: { $gte: 20, $lt: 100 } },
       ],
     };
   }

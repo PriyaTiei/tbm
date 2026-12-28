@@ -1395,8 +1395,10 @@ async function runTests() {
       value: isNg ? "Leak" : "OK",
       remarks: idx === 0 ? 'Loose "cap", check' : "Good",
       checkedBy: "UserA",
-      gl: isNg,
-      glComment: isNg ? "Fix soon" : "",
+      tl: isNg,
+      tlComment: isNg ? "Fix soon" : "",
+      gl: false,
+      glComment: "",
       am: false,
       amComment: "",
     });
@@ -1410,6 +1412,7 @@ async function runTests() {
     value: "Old",
     remarks: "Oct issue",
     checkedBy: "UserB",
+    tl: true,
     gl: true,
     am: true,
   });
@@ -1431,6 +1434,7 @@ async function runTests() {
         if (filter.entryFor?.$in && !filter.entryFor.$in.includes(doc.entryFor)) return false;
         if (filter.$or) {
           const orPass = filter.$or.some((cond) => {
+            if (cond.tl === true) return doc.tl === true;
             if (cond.gl === true) return doc.gl === true;
             if (cond.am === true) return doc.am === true;
             if (cond.entryFor?.$regex) return cond.entryFor.$regex.test(doc.entryFor);
@@ -1533,7 +1537,7 @@ async function runTests() {
   assert.ok(allCsvRes.output.startsWith("\uFEFF"), "Must include UTF-8 BOM for Excel");
   const allLines = allCsvRes.output.replace(/^\uFEFF/, "").trim().split(/\r\n/);
   assert.strictEqual(allLines.length, 652); // 1 header + 651 data rows
-  assert.ok(!allLines[0].includes("TL Verified") && !allLines[0].includes("TL Comment"));
+  assert.ok(allLines[0].includes("TL Verified") && allLines[0].includes("TL Comment"));
   assert.ok(allLines[0].includes("GL Verified") && allLines[0].includes("AM Verified"));
   assert.ok(allLines[1].includes('"Inspect ""valve"", line 1 floor"'), "Escapes quotes, commas, newlines");
   assert.ok(allLines[1].includes('"Loose ""cap"", check"'));
@@ -1643,33 +1647,29 @@ async function runTests() {
   assert.strictEqual(emailLoginRes.statusCode, 200);
   assert.strictEqual(emailLoginRes.body.user.role, "am");
 
-  // TL role creation is rejected
-  let tlCreateErr = null;
-  try {
-    await makeCall(userCtrl.createUser, {
-      body: {
-        name: "legacy_tl",
-        password: "secret",
-        confirmPassword: "secret",
-        role: "tl",
-      },
-    });
-  } catch (err) {
-    tlCreateErr = err;
-  }
-  assert.ok(tlCreateErr);
-  assert.strictEqual(tlCreateErr.statusCode, 400);
+  // TL role creation is supported on utility (level 20)
+  const tlCreateRes = await makeCall(userCtrl.createUser, {
+    body: {
+      name: "utility_tl",
+      password: "secret",
+      confirmPassword: "secret",
+      role: "tl",
+    },
+  });
+  assert.strictEqual(tlCreateRes.statusCode, 201);
+  assert.strictEqual(createdUsers[1].role, "tl");
+  assert.strictEqual(createdUsers[1].level, 20);
 
-  // Stateful mock DB for sequential verification (GL -> AM); legacy tlVerify:true must NOT block GL/AM
+  // Stateful mock DB for sequential verification (TL -> GL -> AM)
   const seqItems = [
     { _id: "ci_seq", line: "UTILITY", processNo: "OP1", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: true, glVerify: true, amVerify: true },
     { _id: "ci_am_only", line: "UTILITY", processNo: "OP2", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: false, glVerify: false, amVerify: true },
     { _id: "ci_ng", line: "UTILITY", processNo: "OP3", pS: "P", d: [9999], w: [9999], m: [9999], y: [9999], tlVerify: false, glVerify: false, amVerify: false },
   ];
   const seqDailyStatuses = [
-    { _id: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", gl: false, am: false, glBy: null, amBy: null, glAt: null, amAt: null },
-    { _id: "ds_2", checkItem: "ci_am_only", entryFor: "2026-12-17", result: "OK", pS: "P", gl: false, am: false, glBy: null, amBy: null, glAt: null, amAt: null },
-    { _id: "ds_3", checkItem: "ci_ng", entryFor: "2026-12-17", result: "NG", pS: "P", gl: false, am: false, glBy: null, amBy: null, glAt: null, amAt: null },
+    { _id: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
+    { _id: "ds_2", checkItem: "ci_am_only", entryFor: "2026-12-17", result: "OK", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
+    { _id: "ds_3", checkItem: "ci_ng", entryFor: "2026-12-17", result: "NG", pS: "P", tl: false, gl: false, am: false, tlBy: null, glBy: null, amBy: null, tlAt: null, glAt: null, amAt: null },
   ];
   let seqVerifications = [
     { _id: "dsv_1", dailyStatusItemId: "ds_1", checkItem: "ci_seq", entryFor: "2026-12-17", result: "OK", pS: "P", tlVerify: true, glVerify: true, amVerify: true },
@@ -1775,21 +1775,28 @@ async function runTests() {
     Module._load = origLoad13;
   }
 
-  // TL handlers are removed
-  assert.strictEqual(seqReportsCtrl.tlVerifyItems, undefined);
-  assert.strictEqual(seqDailyCtrl.updateTlConfirm, undefined);
-  assert.strictEqual(seqDailyCtrl.updateTlComment, undefined);
-
-  // Initial queue state: GL sees dsv_1 + dsv_3 (NG) immediately even with legacy tlVerify:true; AM sees ONLY dsv_2 (amVerify-only)
+  // Initial queue state: TL sees dsv_1 + dsv_3 (NG); GL sees nothing (waiting on TL); AM sees ONLY dsv_2 (amVerify-only)
+  let tlQ = await makeCall(seqReportsCtrl.tlVerifyItems, { query: { ps: "P" } });
   let glQ = await makeCall(seqReportsCtrl.glVerifyItems, { query: { ps: "P" } });
   let amQ = await makeCall(seqReportsCtrl.amVerifyItems, { query: { ps: "P" } });
-  assert.deepStrictEqual(glQ.body.glList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
+  assert.deepStrictEqual(tlQ.body.tlList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
+  assert.strictEqual(glQ.body.glList.length, 0);
   assert.deepStrictEqual(amQ.body.amList.map((x) => x._id), ["dsv_2"]);
 
   // AM approves dsv_2 (only AM was required -> deleted from queue immediately)
   await makeCall(seqDailyCtrl.updateAmConfirm, { body: { ids: ["dsv_2"], user: "am_user" } });
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_2").am, true);
   assert.strictEqual(seqVerifications.some((v) => v._id === "dsv_2"), false);
+
+  // TL approves dsv_1 & dsv_3 -> stays in queue for GL, AM still cannot see until GL approves
+  await makeCall(seqDailyCtrl.updateTlConfirm, { body: { ids: ["dsv_1", "dsv_3"], user: "tl_user" } });
+  assert.strictEqual(seqVerifications.length, 2);
+  tlQ = await makeCall(seqReportsCtrl.tlVerifyItems, { query: { ps: "P" } });
+  glQ = await makeCall(seqReportsCtrl.glVerifyItems, { query: { ps: "P" } });
+  amQ = await makeCall(seqReportsCtrl.amVerifyItems, { query: { ps: "P" } });
+  assert.strictEqual(tlQ.body.tlList.length, 0);
+  assert.deepStrictEqual(glQ.body.glList.map((x) => x._id).sort(), ["dsv_1", "dsv_3"]);
+  assert.strictEqual(amQ.body.amList.length, 0);
 
   // GL approves dsv_1 & dsv_3 -> stays in queue for AM, now AM sees both!
   await makeCall(seqDailyCtrl.updateGlConfirm, { body: { ids: ["dsv_1", "dsv_3"], user: "gl_user" } });
@@ -1806,23 +1813,18 @@ async function runTests() {
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_1").am, true);
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_3").amComment, "Verified NG");
 
-  // changeVerified supports role=am and rejects tl & unknown roles
+  // changeVerified supports role=tl and role=am, and rejects unknown role
+  const toggleTlRes = await makeCall(seqDailyCtrl.changeVerified, {
+    query: { id: "ds_1", role: "tl", status: "false" },
+  });
+  assert.strictEqual(toggleTlRes.statusCode, 201);
+  assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_1").tl, false);
+
   const toggleAmRes = await makeCall(seqDailyCtrl.changeVerified, {
     query: { id: "ds_1", role: "am", status: "false" },
   });
   assert.strictEqual(toggleAmRes.statusCode, 201);
   assert.strictEqual(seqDailyStatuses.find((d) => d._id === "ds_1").am, false);
-
-  let tlRoleErr = null;
-  try {
-    await makeCall(seqDailyCtrl.changeVerified, {
-      query: { id: "ds_1", role: "tl", status: "true" },
-    });
-  } catch (err) {
-    tlRoleErr = err;
-  }
-  assert.ok(tlRoleErr);
-  assert.strictEqual(tlRoleErr.statusCode, 400);
 
   let badRoleErr = null;
   try {
@@ -2190,14 +2192,14 @@ async function runTests() {
   );
   assert.strictEqual(dec3OkRow.status, "OK");
   assert.strictEqual(dec3OkRow.actualValue, "42");
-  assert.strictEqual(dec3OkRow.verification, "Pending Approval");
+  assert.strictEqual(dec3OkRow.verification, "TL");
 
   const dec4NgRow = rangeAll.items.find(
     (r) => r.scheduledDate === "2026-12-04" && r.checkItemId === "sched_friday_1"
   );
   assert.strictEqual(dec4NgRow.status, "NG");
   assert.strictEqual(dec4NgRow.actualValue, "Loose");
-  assert.strictEqual(dec4NgRow.verification, "GL");
+  assert.strictEqual(dec4NgRow.verification, "TL / GL");
 
   const dec18HolRows = rangeAll.items.filter((r) => r.scheduledDate === "2026-12-18");
   assert.strictEqual(dec18HolRows.length, 2);
@@ -2568,6 +2570,8 @@ async function runTests() {
   } = require("../util/verificationRouting");
 
   const picUsers = [
+    { _id: "tl_1", name: "TL One", role: "tl", level: 20, email: "tl1@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: "tl_2", password: "secret" },
+    { _id: "tl_2", name: "TL Two", role: "tl", level: 20, email: "tl2@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: null, password: "secret" },
     { _id: "gl_1", name: "GL One", role: "gl", level: 30, email: "gl1@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: "gl_3", password: "secret" },
     { _id: "gl_2", name: "GL Two", role: "gl", level: 30, email: "gl2@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: null, password: "secret" },
     { _id: "gl_3", name: "GL Three", role: "gl", level: 30, email: "gl3@test.com", isOnLeave: false, leaveFrom: null, leaveTo: null, backupUser: null, password: "secret" },
@@ -2575,6 +2579,14 @@ async function runTests() {
   ];
   const picUsersMap = new Map(picUsers.map((u) => [u._id, u]));
   const testNow = new Date("2026-12-28T10:00:00.000Z");
+
+  // (a0) TL stage PIC 1 exclusivity & leave backup routing
+  const tlFreshEntry = { entryFor: "2026-12-28", tlPic1: "tl_1", tlPic2: "tl_2", dailystatus: { checkedAt: "2026-12-28T06:00:00.000Z" } };
+  assert.strictEqual(resolveStageVisibility({ role: "tl", entry: tlFreshEntry, checkItem: tlFreshEntry, viewerId: "tl_1", usersById: picUsersMap, now: testNow }).visible, true);
+  assert.strictEqual(resolveStageVisibility({ role: "tl", entry: tlFreshEntry, checkItem: tlFreshEntry, viewerId: "tl_2", usersById: picUsersMap, now: testNow }).visible, false);
+  picUsers[0].isOnLeave = true;
+  assert.strictEqual(resolveStageVisibility({ role: "tl", entry: tlFreshEntry, checkItem: tlFreshEntry, viewerId: "tl_2", usersById: picUsersMap, now: testNow }).routeReason, "backup_leave");
+  picUsers[0].isOnLeave = false;
 
   // (a) Active PIC 1, fresh item -> visible ONLY to gl_1
   const freshEntry = { entryFor: "2026-12-28", glPic1: "gl_1", glPic2: "gl_2", dailystatus: { checkedAt: "2026-12-28T06:00:00.000Z" } };
@@ -2590,11 +2602,13 @@ async function runTests() {
   assert.strictEqual(resolveStageVisibility({ role: "gl", entry: overdueEntry, checkItem: overdueEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow, escalationDays: 2 }).visible, false);
 
   // (c) PIC 1 on leave within date range -> routes to card PIC 2 (gl_2), not gl_3
-  picUsers[0].isOnLeave = true;
-  picUsers[0].leaveFrom = new Date("2026-12-27T00:00:00.000Z");
-  picUsers[0].leaveTo = new Date("2026-12-29T00:00:00.000Z");
-  assert.strictEqual(isUserOnLeave(picUsers[0], testNow), true);
-  assert.strictEqual(isUserOnLeave(picUsers[0], new Date("2026-12-30T10:00:00.000Z")), false);
+  const gl1User = picUsers.find((u) => u._id === "gl_1");
+  const gl2User = picUsers.find((u) => u._id === "gl_2");
+  gl1User.isOnLeave = true;
+  gl1User.leaveFrom = new Date("2026-12-27T00:00:00.000Z");
+  gl1User.leaveTo = new Date("2026-12-29T00:00:00.000Z");
+  assert.strictEqual(isUserOnLeave(gl1User, testNow), true);
+  assert.strictEqual(isUserOnLeave(gl1User, new Date("2026-12-30T10:00:00.000Z")), false);
 
   const leaveForPic2 = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_2", usersById: picUsersMap, now: testNow });
   assert.strictEqual(leaveForPic2.visible, true);
@@ -2611,7 +2625,7 @@ async function runTests() {
   assert.strictEqual(userBackupVis.routeReason, "backup_leave");
 
   // (e) Both PIC 1 and PIC 2 on leave -> fallback to other active GL (gl_3)
-  picUsers[1].isOnLeave = true;
+  gl2User.isOnLeave = true;
   const bothLeaveFallback = resolveStageVisibility({ role: "gl", entry: freshEntry, checkItem: freshEntry, viewerId: "gl_3", usersById: picUsersMap, now: testNow });
   assert.strictEqual(bothLeaveFallback.visible, true);
   assert.strictEqual(bothLeaveFallback.routeReason, "escalated_no_backup");
@@ -2630,6 +2644,7 @@ async function runTests() {
       const matched = mockUsers23.filter((u) => {
         if (!query.$or) return true;
         return query.$or.some((cond) => {
+          if (cond.role === "tl") return u.role === "tl";
           if (cond.role === "gl") return u.role === "gl";
           if (cond.role === "am") return u.role === "am";
           if (cond.role?.$in) return cond.role.$in.includes(u.role);
@@ -2664,6 +2679,11 @@ async function runTests() {
   } finally {
     Module._load = origLoad23;
   }
+
+  const tlApproversRes = await makeCall(userCtrl23.getApprovers, { query: { role: "tl" } });
+  assert.strictEqual(tlApproversRes.statusCode, 200);
+  assert.strictEqual(tlApproversRes.body.approvers.length, 2);
+  assert.strictEqual(tlApproversRes.body.approvers[0].password, undefined);
 
   const glApproversRes = await makeCall(userCtrl23.getApprovers, { query: { role: "gl" } });
   assert.strictEqual(glApproversRes.statusCode, 200);
@@ -2719,8 +2739,10 @@ async function runTests() {
     { _id: "pic_ds_1", checkItem: "pic_ci_1", entryFor: "2026-12-28", result: "OK", pS: "P", gl: false, am: false, checkedAt: "2026-12-28T06:00:00.000Z" },
   ];
   // Reset leave state: gl_1 active -> ONLY gl_1 sees pic_dsv_1
-  mockUsers23[0].isOnLeave = false;
-  mockUsers23[1].isOnLeave = false;
+  const mockGl1 = mockUsers23.find((u) => u._id === "gl_1");
+  const mockGl2 = mockUsers23.find((u) => u._id === "gl_2");
+  mockGl1.isOnLeave = false;
+  mockGl2.isOnLeave = false;
   require.cache[require.resolve("../mongoSchema/chekItemModel")].exports = {
     find() {
       const chain = {
@@ -2764,9 +2786,9 @@ async function runTests() {
   assert.strictEqual(qGl3Active.body.glList.length, 0);
 
   // Now gl_1 goes on leave -> gl_2 sees it as backup_leave, gl_3 still does NOT see it
-  mockUsers23[0].isOnLeave = true;
-  mockUsers23[0].leaveFrom = null;
-  mockUsers23[0].leaveTo = null;
+  mockGl1.isOnLeave = true;
+  mockGl1.leaveFrom = null;
+  mockGl1.leaveTo = null;
   const qGl2Leave = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_2" } });
   const qGl3Leave = await makeCall(repCtrl23.glVerifyItems, { query: { ps: "P", userId: "gl_3" } });
   assert.strictEqual(qGl2Leave.body.glList.length, 1);

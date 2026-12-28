@@ -1326,21 +1326,30 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     _id,
     group,
     m_spec,
+    tlVerify,
     glVerify,
     amVerify,
+    tlPic1,
+    tlPic2,
     glPic1,
     glPic2,
     amPic1,
     amPic2,
   } = req.body;
 
+  const parsedTlVerify = tlVerify !== undefined ? isBooleanTrue(tlVerify) : undefined;
   const parsedGlVerify = glVerify !== undefined ? isBooleanTrue(glVerify) : undefined;
   const parsedAmVerify = amVerify !== undefined ? isBooleanTrue(amVerify) : undefined;
+  const parsedTlPic1 = tlPic1 !== undefined ? (parsedTlVerify === false ? null : parseOptionalUserId(tlPic1)) : undefined;
+  const parsedTlPic2 = tlPic2 !== undefined ? (parsedTlVerify === false ? null : parseOptionalUserId(tlPic2)) : undefined;
   const parsedGlPic1 = glPic1 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic1)) : undefined;
   const parsedGlPic2 = glPic2 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic2)) : undefined;
   const parsedAmPic1 = amPic1 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic1)) : undefined;
   const parsedAmPic2 = amPic2 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic2)) : undefined;
 
+  if (parsedTlPic1 && parsedTlPic2 && parsedTlPic1 === parsedTlPic2) {
+    return next(new ErrorHandler("TL PIC 1 and TL PIC 2 cannot be the same user", 400));
+  }
   if (parsedGlPic1 && parsedGlPic2 && parsedGlPic1 === parsedGlPic2) {
     return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
   }
@@ -1393,8 +1402,11 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     y: intY,
     group,
     m_spec: jsonMSpec,
+    ...(tlVerify !== undefined ? { tlVerify } : {}),
     glVerify,
     ...(amVerify !== undefined ? { amVerify } : {}),
+    ...(parsedTlPic1 !== undefined ? { tlPic1: parsedTlPic1 } : {}),
+    ...(parsedTlPic2 !== undefined ? { tlPic2: parsedTlPic2 } : {}),
     ...(parsedGlPic1 !== undefined ? { glPic1: parsedGlPic1 } : {}),
     ...(parsedGlPic2 !== undefined ? { glPic2: parsedGlPic2 } : {}),
     ...(parsedAmPic1 !== undefined ? { amPic1: parsedAmPic1 } : {}),
@@ -1646,21 +1658,30 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
     y,
     group,
     m_spec,
+    tlVerify,
     glVerify,
     amVerify,
+    tlPic1,
+    tlPic2,
     glPic1,
     glPic2,
     amPic1,
     amPic2,
   } = req.body;
 
+  const insertTlVerify = isBooleanTrue(tlVerify);
   const insertGlVerify = isBooleanTrue(glVerify);
   const insertAmVerify = isBooleanTrue(amVerify);
+  const insertTlPic1 = insertTlVerify ? parseOptionalUserId(tlPic1) : null;
+  const insertTlPic2 = insertTlVerify ? parseOptionalUserId(tlPic2) : null;
   const insertGlPic1 = insertGlVerify ? parseOptionalUserId(glPic1) : null;
   const insertGlPic2 = insertGlVerify ? parseOptionalUserId(glPic2) : null;
   const insertAmPic1 = insertAmVerify ? parseOptionalUserId(amPic1) : null;
   const insertAmPic2 = insertAmVerify ? parseOptionalUserId(amPic2) : null;
 
+  if (insertTlPic1 && insertTlPic2 && insertTlPic1 === insertTlPic2) {
+    return next(new ErrorHandler("TL PIC 1 and TL PIC 2 cannot be the same user", 400));
+  }
   if (insertGlPic1 && insertGlPic2 && insertGlPic1 === insertGlPic2) {
     return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
   }
@@ -1711,8 +1732,11 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       y: intY,
       group,
       m_spec: jsonMSpec,
+      ...(tlVerify !== undefined ? { tlVerify } : {}),
       glVerify,
       ...(amVerify !== undefined ? { amVerify } : {}),
+      tlPic1: insertTlPic1,
+      tlPic2: insertTlPic2,
       glPic1: insertGlPic1,
       glPic2: insertGlPic2,
       amPic1: insertAmPic1,

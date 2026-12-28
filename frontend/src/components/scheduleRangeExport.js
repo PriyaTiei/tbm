@@ -127,7 +127,7 @@ export const buildScheduledRangeSheetSpec = ({
     "Actual Value",
     "Remarks",
     "Checked By",
-    "Verification (GL/AM)",
+    "Verification (TL/GL/AM)",
     "Work Hours",
     "Work Manpower",
   ];

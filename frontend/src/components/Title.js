@@ -94,6 +94,8 @@ export default function Title() {
                       ? " (Assistant Manager)"
                       : level >= 30
                       ? " (Group Leader)"
+                      : level >= 20
+                      ? " (Team Leader)"
                       : " (Operator)"}
                   </Tooltip>
                 }

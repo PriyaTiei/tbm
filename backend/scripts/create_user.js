@@ -13,6 +13,9 @@
  *   # Add an Operator (Level 10):
  *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=operator1 --pass=pass123 --role=operator --level=10
  *
+ *   # Add a Team Leader (Level 20):
+ *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=tl_user --pass=tl123 --role=tl --level=20
+ *
  *   # Add a Group Leader (Level 30):
  *   node backend/scripts/create_user.js --db=utilityAutoMaint --name=gl_user --pass=gl123 --role=gl --level=30 --email=gl@tiei.toyota-industries.com
  *
@@ -61,6 +64,8 @@ function resolveRoleAndLevel(roleInput, levelInput) {
     level = 40;
   } else if (roleInput === "gl" || roleInput.includes("group")) {
     level = 30;
+  } else if (roleInput === "tl" || roleInput.includes("team") || roleInput.includes("lead")) {
+    level = 20;
   } else {
     level = 10;
   }
@@ -73,6 +78,8 @@ function resolveRoleAndLevel(roleInput, levelInput) {
     role = "am";
   } else if (level === 30) {
     role = "gl";
+  } else if (level === 20) {
+    role = "tl";
   } else {
     role = "user";
   }
@@ -84,6 +91,7 @@ function getRoleTitle(level, role) {
   if (level >= 100 || role === "admin") return "Admin (Full Access)";
   if (level >= 40 || role === "am") return "Assistant Manager (AM Verification)";
   if (level >= 30 || role === "gl") return "Group Leader (GL Verification, Add & Modify Cards)";
+  if (level >= 20 || role === "tl") return "Team Leader (TL Verification, Add & Modify Cards)";
   if (level >= 10) return "Operator (Daily Inspection, Add & Modify Cards)";
   return "Viewer / Guest";
 }
@@ -125,7 +133,7 @@ async function run() {
       });
     }
     console.log(`\n💡 To add a new user:`);
-    console.log(`   node backend/scripts/create_user.js --db=${dbName} --name=<username> --pass=<password> --level=<10|30|40|100> [--email=<email>]\n`);
+    console.log(`   node backend/scripts/create_user.js --db=${dbName} --name=<username> --pass=<password> --level=<10|20|30|40|100> [--email=<email>]\n`);
     await connection.close();
     process.exit(0);
   }
@@ -133,12 +141,6 @@ async function run() {
   // CREATE OR UPDATE USER
   if (!userName || !password) {
     console.error("❌ Error: Both --name=<username> and --pass=<password> are required to create a user.");
-    await connection.close();
-    process.exit(1);
-  }
-
-  if (roleArg === "tl" || roleArg === "teamleader" || roleArg === "team lead") {
-    console.error("❌ Error: TL role is not supported. Use --role=gl (level 30) or --role=am (level 40).");
     await connection.close();
     process.exit(1);
   }

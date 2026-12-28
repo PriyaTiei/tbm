@@ -302,7 +302,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
     };
   }, [checkItem, byData, historyQueryStr, location.key]);
 
-  // Toggle Verification (GL/AM)
+  // Toggle Verification (TL/GL/AM)
   const verifyToggle = (targetRole, currentStatus, id) => {
     const nextStatus = !currentStatus;
     // Optimistic update
@@ -414,9 +414,9 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
 
       // 2. Verification filter
       if (verificationFilter === "VERIFIED") {
-        if (!item.gl && !item.am) return false;
+        if (!item.tl && !item.gl && !item.am) return false;
       } else if (verificationFilter === "UNVERIFIED") {
-        if (item.gl && item.am) return false;
+        if (item.tl && item.gl && item.am) return false;
       }
 
       // 3. Instant local search (matches cardNo, alternate dates, multi-token, etc.)
@@ -553,6 +553,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
             second: "2-digit",
           })
         : "--";
+      row["TL Verified"] = item.tl ? "Verified" : "Not Verified";
       row["GL Verified"] = item.gl ? "Verified" : "Not Verified";
       row["AM Verified"] = item.am ? "Verified" : "Not Verified";
       return row;
@@ -881,6 +882,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
               <th scope="col" style={{ minWidth: "220px" }}>Remarks</th>
               <th scope="col" style={{ minWidth: "130px" }}>Checked By</th>
               <th scope="col" style={{ minWidth: "145px" }}>Checked At</th>
+              <th scope="col" style={{ width: "130px", textAlign: "center" }}>Team Lead</th>
               <th scope="col" style={{ width: "130px", textAlign: "center" }}>Group Lead</th>
               <th scope="col" style={{ width: "130px", textAlign: "center" }}>AM</th>
             </tr>
@@ -888,14 +890,14 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={byData === "yes" ? 11 : 8} className="text-center py-5 text-muted">
+                <td colSpan={byData === "yes" ? 12 : 9} className="text-center py-5 text-muted">
                   <div className="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
                   Loading judgement history records...
                 </td>
               </tr>
             ) : error ? (
               <tr>
-                <td colSpan={byData === "yes" ? 11 : 8} className="text-center py-5 text-danger">
+                <td colSpan={byData === "yes" ? 12 : 9} className="text-center py-5 text-danger">
                   <i className="bi bi-exclamation-triangle-fill fs-3 d-block mb-2"></i>
                   {error}
                 </td>
@@ -948,6 +950,9 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
                       {checkedTime}
                     </td>
                     <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                      {renderVerificationCell(item, "tl")}
+                    </td>
+                    <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
                       {renderVerificationCell(item, "gl")}
                     </td>
                     <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
@@ -958,7 +963,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
               })
             ) : (
               <tr>
-                <td colSpan={byData === "yes" ? 11 : 8} className="text-center py-5">
+                <td colSpan={byData === "yes" ? 12 : 9} className="text-center py-5">
                   <div className="py-4">
                     <div
                       className="d-inline-flex align-items-center justify-content-center bg-light text-secondary rounded-circle mb-3"

@@ -1300,7 +1300,7 @@ const getPageNumber = async (query, checkitem) => {
   // return totalCount;
 };
 
-// Shared verification queue fetcher enforcing GL -> AM approval order
+// Shared verification queue fetcher enforcing TL -> GL -> AM approval order
 const fetchRoleVerifyItems = async (req, role) => {
   const verifyField = `${role}Verify`;
   const rawList = await DailyStatusVerificationModel.aggregate([
@@ -1368,17 +1368,21 @@ const fetchRoleVerifyItems = async (req, role) => {
     const ds = entry.dailystatus || {};
     const isNg = String(entry.result || ds.result || "").trim().toUpperCase() === "NG";
 
+    const tlRequired = Boolean(entry.tlVerify || ci.tlVerify || isNg);
     const glRequired = Boolean(entry.glVerify || ci.glVerify || isNg);
     const amRequired = Boolean(entry.amVerify || ci.amVerify || isNg);
 
+    const tlDone = Boolean(ds.tl || ds.tlBy || ds.tlAt);
     const glDone = Boolean(ds.gl || ds.glBy || ds.glAt);
     const amDone = Boolean(ds.am || ds.amBy || ds.amAt);
 
     let stageReady = false;
-    if (role === "gl") {
-      stageReady = glRequired && !glDone;
+    if (role === "tl") {
+      stageReady = tlRequired && !tlDone;
+    } else if (role === "gl") {
+      stageReady = glRequired && !glDone && (!tlRequired || tlDone);
     } else if (role === "am") {
-      stageReady = amRequired && !amDone && (!glRequired || glDone);
+      stageReady = amRequired && !amDone && (!tlRequired || tlDone) && (!glRequired || glDone);
     } else {
       stageReady = Boolean(entry[verifyField] || ci[verifyField] || isNg);
     }
@@ -1428,6 +1432,11 @@ const fetchRoleVerifyItems = async (req, role) => {
 
   return filteredList;
 };
+
+exports.tlVerifyItems = catchAsyncError(async (req, res, next) => {
+  const tlList = await fetchRoleVerifyItems(req, "tl");
+  return res.status(200).json({ success: true, tlList });
+});
 
 exports.glVerifyItems = catchAsyncError(async (req, res, next) => {
   const glList = await fetchRoleVerifyItems(req, "gl");
@@ -1480,6 +1489,7 @@ exports.getVerifyItems = catchAsyncError(async (req, res, next) => {
     return (
       dItem.checkItem &&
       (dItem.checkItem.glVerify == true ||
+        dItem.checkItem.tlVerify == true ||
         dItem.checkItem.amVerify == true ||
         String(dItem.result || "").trim().toUpperCase() === "NG")
     );

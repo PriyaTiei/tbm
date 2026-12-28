@@ -99,7 +99,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
   console.log(dailystatusAvailable);
 
   //////////////////////////////////////////////////////////////
-  // Check for glVerify/amVerify and change results accordingly.
+  // Check for tlVerify/glVerify/amVerify and change results accordingly.
   // Added By Prasad Munaga
   //////////////////////////////////////////////////////////////
   if (!dailystatusAvailable) {
@@ -108,15 +108,17 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
   if (normalizedResult === "OK" || normalizedResult === "NG") {
     if (cItem) {
       const abItem = await AbnormalityModel.findOne({ checkItem: dailystatusAvailable.checkItem });
-      if (cItem.glVerify == true || cItem.amVerify == true || abItem) {
+      if (cItem.tlVerify == true || cItem.glVerify == true || cItem.amVerify == true || abItem) {
         await DailyStatusVerificationModel.deleteMany({ dailyStatusItemId: dailystatusAvailable._id });
         var obj = dailystatusAvailable.toObject();
         obj._id = new mongoose.Types.ObjectId();
         obj.result = result;
         obj.checkItem = cItem.id;
         obj.glVerify = cItem.glVerify;
-        obj.tlVerify = false;
+        obj.tlVerify = Boolean(cItem.tlVerify);
         obj.amVerify = Boolean(cItem.amVerify);
+        obj.tlPic1 = cItem.tlPic1 || null;
+        obj.tlPic2 = cItem.tlPic2 || null;
         obj.glPic1 = cItem.glPic1 || null;
         obj.glPic2 = cItem.glPic2 || null;
         obj.amPic1 = cItem.amPic1 || null;
@@ -135,6 +137,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
     dailystatusAvailable.remarks = remarks;
     dailystatusAvailable.checkedBy = checkedBy;
     dailystatusAvailable.m_spec = m_spec;
+    dailystatusAvailable.tlVerify = Boolean(cItem.tlVerify);
     dailystatusAvailable.glVerify = cItem.glVerify;
     dailystatusAvailable.amVerify = Boolean(cItem.amVerify);
     const dailyStatus = await dailystatusAvailable.save({
@@ -157,6 +160,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
       remarks,
       checkedBy,
       m_spec,
+      tlVerify: Boolean(cItem.tlVerify),
       glVerify: cItem.glVerify,
       amVerify: Boolean(cItem.amVerify)
     });
@@ -538,9 +542,9 @@ async function prepareDailyStatusHistoryQuery(query = {}) {
   }
 
   if (verification === "VERIFIED") {
-    filter.$or = [{ gl: true }, { am: true }];
+    filter.$or = [{ tl: true }, { gl: true }, { am: true }];
   } else if (verification === "UNVERIFIED") {
-    filter.$or = [{ gl: { $ne: true } }, { am: { $ne: true } }];
+    filter.$or = [{ tl: { $ne: true } }, { gl: { $ne: true } }, { am: { $ne: true } }];
   }
 
   let fromYMD = normalizeYMD(fromDate);
@@ -772,6 +776,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
           "Remarks",
           "Checked By",
           "Checked At",
+          "TL Verified",
+          "TL Comment",
           "GL Verified",
           "GL Comment",
           "AM Verified",
@@ -785,6 +791,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
           "Remarks",
           "Checked By",
           "Checked At",
+          "TL Verified",
+          "TL Comment",
           "GL Verified",
           "GL Comment",
           "AM Verified",
@@ -808,7 +816,7 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
   });
 
   let queryExec = DailyStatusModel.find(filter)
-    .select("checkItem user entryFor checkedAt result value m_spec remarks checkedBy gl glComment am amComment");
+    .select("checkItem user entryFor checkedAt result value m_spec remarks checkedBy tl tlComment gl glComment am amComment");
   if (typeof queryExec?.populate === "function") {
     queryExec = queryExec.populate("user", "name");
   }
@@ -838,6 +846,7 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
 
     rowIdx += 1;
     const checkedTime = formatISTDateTime(doc.checkedAt);
+    const tlLabel = doc.tl ? "Verified" : "Not Verified";
     const glLabel = doc.gl ? "Verified" : "Not Verified";
     const amLabel = doc.am ? "Verified" : "Not Verified";
 
@@ -855,6 +864,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
             doc.remarks || "--",
             checkedByDisplay,
             checkedTime,
+            tlLabel,
+            doc.tlComment || "",
             glLabel,
             doc.glComment || "",
             amLabel,
@@ -868,6 +879,8 @@ exports.exportCompletedTasksCsv = catchAsyncError(async (req, res, next) => {
             doc.remarks || "--",
             checkedByDisplay,
             checkedTime,
+            tlLabel,
+            doc.tlComment || "",
             glLabel,
             doc.glComment || "",
             amLabel,
@@ -1013,8 +1026,8 @@ function getDatesInRange(startDate, endDate) {
 
 exports.changeVerified = catchAsyncError(async (req, res, next) => {
   const role = String(req.query.role || "").trim().toLowerCase();
-  if (!["gl", "am"].includes(role)) {
-    return next(new ErrorHandler("Valid verification role (gl, am) is required", 400));
+  if (!["tl", "gl", "am"].includes(role)) {
+    return next(new ErrorHandler("Valid verification role (tl, gl, am) is required", 400));
   }
 
   const isVerified = req.query.status == "false" ? false : true;
@@ -1359,19 +1372,21 @@ async function createCard(user, checkItem, dailyStatusId) {
   }
 }
 
-// Check whether all required verification stages (GL, AM) for a queue item have completed
+// Check whether all required verification stages (TL, GL, AM) for a queue item have completed
 const isVerificationComplete = (dsvItem, ds) => {
   const isNg = String(dsvItem?.result || ds?.result || "").trim().toUpperCase() === "NG";
+  const needsTl = Boolean(dsvItem?.checkItem?.tlVerify || dsvItem?.tlVerify || isNg);
   const needsGl = Boolean(dsvItem?.checkItem?.glVerify || dsvItem?.glVerify || isNg);
   const needsAm = Boolean(dsvItem?.checkItem?.amVerify || dsvItem?.amVerify || isNg);
 
+  const tlDone = Boolean(ds?.tl || ds?.tlBy || ds?.tlAt);
   const glDone = Boolean(ds?.gl || ds?.glBy || ds?.glAt);
   const amDone = Boolean(ds?.am || ds?.amBy || ds?.amAt);
 
-  return (!needsGl || glDone) && (!needsAm || amDone);
+  return (!needsTl || tlDone) && (!needsGl || glDone) && (!needsAm || amDone);
 };
 
-// Shared handler for GL / AM verification approvals and comments
+// Shared handler for TL / GL / AM verification approvals and comments
 const applyVerificationAction = async (req, res, { role, isConfirm }) => {
   const { ids = [], user, comment } = req.body;
   if (!Array.isArray(ids) || ids.length === 0) {
@@ -1379,7 +1394,7 @@ const applyVerificationAction = async (req, res, { role, isConfirm }) => {
   }
 
   const dsvList = await DailyStatusVerificationModel.find({ _id: { $in: ids.map((id) => id) } })
-    .populate("checkItem", "glVerify amVerify");
+    .populate("checkItem", "tlVerify glVerify amVerify");
 
   const statusIds = dsvList
     .map((doc) => doc.dailyStatusItemId)
@@ -1403,7 +1418,7 @@ const applyVerificationAction = async (req, res, { role, isConfirm }) => {
 
   const updatedStatuses = statusIds.length > 0
     ? await DailyStatusModel.find({ _id: { $in: statusIds } })
-        .select("_id result gl glBy glAt am amBy amAt")
+        .select("_id result tl tlBy tlAt gl glBy glAt am amBy amAt")
         .lean()
     : [];
   const statusById = new Map(updatedStatuses.map((doc) => [String(doc._id), doc]));
@@ -1434,11 +1449,17 @@ const applyVerificationAction = async (req, res, { role, isConfirm }) => {
 exports.updateGlComment = (req, res, next) =>
   applyVerificationAction(req, res, { role: "gl", isConfirm: false });
 
+exports.updateTlComment = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "tl", isConfirm: false });
+
 exports.updateAmComment = (req, res, next) =>
   applyVerificationAction(req, res, { role: "am", isConfirm: false });
 
 exports.updateGlConfirm = (req, res, next) =>
   applyVerificationAction(req, res, { role: "gl", isConfirm: true });
+
+exports.updateTlConfirm = (req, res, next) =>
+  applyVerificationAction(req, res, { role: "tl", isConfirm: true });
 
 exports.updateAmConfirm = (req, res, next) =>
   applyVerificationAction(req, res, { role: "am", isConfirm: true });

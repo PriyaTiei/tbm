@@ -64,17 +64,25 @@ function SmileCardAdd() {
   const [wHrNew, setWHrNew] = useState("");
   const [workDetailNew, setWorkDetailNew] = useState("");
   const [workManpowerNew, setWorkManpowerNew] = useState("");
+  const [tlVerify, setTlVerify] = useState(false);
   const [glVerify, setGlVerify] = useState(false);
   const [amVerify, setAmVerify] = useState(false);
+  const [tlPic1, setTlPic1] = useState("");
+  const [tlPic2, setTlPic2] = useState("");
   const [glPic1, setGlPic1] = useState("");
   const [glPic2, setGlPic2] = useState("");
   const [amPic1, setAmPic1] = useState("");
   const [amPic2, setAmPic2] = useState("");
+  const [tlApprovers, setTlApprovers] = useState([]);
   const [glApprovers, setGlApprovers] = useState([]);
   const [amApprovers, setAmApprovers] = useState([]);
 
   useEffect(() => {
     const baseUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}`;
+    axios
+      .get(`${baseUrl}/user/approvers?role=tl`)
+      .then((res) => setTlApprovers(res?.data?.approvers || []))
+      .catch(() => setTlApprovers([]));
     axios
       .get(`${baseUrl}/user/approvers?role=gl`)
       .then((res) => setGlApprovers(res?.data?.approvers || []))
@@ -280,6 +288,10 @@ function SmileCardAdd() {
     console.log(labelUnits)
     if (cycleNew) {
       e.preventDefault();
+      if (tlVerify && tlPic1 && tlPic2 && tlPic1 === tlPic2) {
+        toast.error("TL PIC 1 and TL PIC 2 cannot be the same person");
+        return;
+      }
       if (glVerify && glPic1 && glPic2 && glPic1 === glPic2) {
         toast.error("GL PIC 1 and GL PIC 2 cannot be the same person");
         return;
@@ -310,8 +322,11 @@ function SmileCardAdd() {
       formData.append("tool", toolNew);
       formData.append("workDetail", workDetailNew);
       formData.append("workOnePoint", workOnePointNew);
+      formData.append("tlVerify", tlVerify);
       formData.append("glVerify", glVerify);
       formData.append("amVerify", amVerify);
+      formData.append("tlPic1", tlVerify ? tlPic1 : "");
+      formData.append("tlPic2", tlVerify ? tlPic2 : "");
       formData.append("glPic1", glVerify ? glPic1 : "");
       formData.append("glPic2", glVerify ? glPic2 : "");
       formData.append("amPic1", amVerify ? amPic1 : "");
@@ -775,7 +790,65 @@ function SmileCardAdd() {
                   <i className="bi bi-person-check-fill me-1"></i> Approval Settings
                 </h6>
                 <div className="row g-3">
-                  <div className="col-12 col-sm-6">
+                  <div className="col-12 col-sm-4">
+                    <label className="tbm-label">TL Approval</label>
+                    <select
+                      className="form-select tbm-select"
+                      value={tlVerify}
+                      onChange={(e) => {
+                        const enabled = e.target.value === "true" || e.target.value === true;
+                        setTlVerify(enabled);
+                        if (!enabled) {
+                          setTlPic1("");
+                          setTlPic2("");
+                        }
+                      }}
+                    >
+                      <option value={false}>Not Required</option>
+                      <option value={true}>Required</option>
+                    </select>
+                    {tlVerify && (
+                      <div className="mt-2 d-flex flex-column gap-2">
+                        <div>
+                          <label className="tbm-label small mb-1">TL PIC 1</label>
+                          <select
+                            className="form-select tbm-select"
+                            value={tlPic1}
+                            onChange={(e) => {
+                              const nextPic1 = e.target.value;
+                              setTlPic1(nextPic1);
+                              if (nextPic1 && nextPic1 === tlPic2) setTlPic2("");
+                            }}
+                          >
+                            <option value="">All TLs (Unassigned)</option>
+                            {tlApprovers.map((u) => (
+                              <option key={u._id} value={u._id}>
+                                {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="tbm-label small mb-1">TL PIC 2 (Backup)</label>
+                          <select
+                            className="form-select tbm-select"
+                            value={tlPic2}
+                            onChange={(e) => setTlPic2(e.target.value)}
+                          >
+                            <option value="">None (Use user default backup)</option>
+                            {tlApprovers
+                              .filter((u) => String(u._id) !== String(tlPic1))
+                              .map((u) => (
+                                <option key={u._id} value={u._id}>
+                                  {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="col-12 col-sm-4">
                     <label className="tbm-label">GL Approval</label>
                     <select
                       className="form-select tbm-select"
@@ -833,7 +906,7 @@ function SmileCardAdd() {
                       </div>
                     )}
                   </div>
-                  <div className="col-12 col-sm-6">
+                  <div className="col-12 col-sm-4">
                     <label className="tbm-label">AM Approval</label>
                     <select
                       className="form-select tbm-select"

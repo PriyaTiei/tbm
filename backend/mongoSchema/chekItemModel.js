@@ -150,6 +150,16 @@ const checkItemSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  tlPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  tlPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
   glPic1: {
     type: mongoose.Schema.ObjectId,
     ref: "users",
