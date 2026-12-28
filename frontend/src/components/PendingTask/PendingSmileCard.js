@@ -211,7 +211,7 @@ export default function PendingSmileCard() {
             Saved ({completedIds[activeEntryKey]})
           </span>
         )}
-        {level >= 30 && list && (
+        {level >= 10 && list && (
           <button className="btn btn-warning mx-2" onClick={modifyHandler}>
             <i
               className="bi bi-pencil"

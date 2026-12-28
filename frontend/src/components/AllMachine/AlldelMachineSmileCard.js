@@ -170,7 +170,7 @@ export default function AlldelMachineSmileCard() {
         </div>
 
 
-        {level >= 30 && (
+        {level >= 10 && (
           <button className="btn btn-warning mx-2" onClick={modifyHandler}>
             <i
               className="bi bi-pencil"
