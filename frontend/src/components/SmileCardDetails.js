@@ -6,6 +6,7 @@ import { toast } from "react-toastify";
 import TrendGraphModal from "./TrendGraphModal";
 import { useCookies } from "react-cookie";
 import ImageModal from "./ImageModal";
+import PdfAttachmentList from "./common/PdfAttachmentList";
 
 function SmileCardDetails({ list, image, setImage, setRecordAbnormalityShowModal, setMspecsAbnormal, checkItems }) {
   const [showModal, setShowModal] = useState(false);
@@ -34,6 +35,7 @@ function SmileCardDetails({ list, image, setImage, setRecordAbnormalityShowModal
     criterion,
     action,
     images,
+    pdfs,
     _id,
     pS,
     dailyStatus,
@@ -388,6 +390,7 @@ function SmileCardDetails({ list, image, setImage, setRecordAbnormalityShowModal
             onClick={() => setShowModalImage(true)}
           ></img>
           <div>{image}</div>
+          <PdfAttachmentList pdfs={pdfs} folder="pdfs" title="Reference PDFs" />
         </div>
 
         <div className="col-sm-5 bg-secondary">
@@ -416,7 +419,7 @@ function SmileCardDetails({ list, image, setImage, setRecordAbnormalityShowModal
                     Done by : {checkedBy}
                   </spam>
                 </h6>
-                {level >= 20 && (
+                {level >= 30 && (
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={resetHandler}
@@ -559,6 +562,7 @@ function SmileCardDetails({ list, image, setImage, setRecordAbnormalityShowModal
           showModal={showModalImage}
           setShowModal={setShowModalImage}
           image={image}
+          pdfs={pdfs}
         />
       ) : null}
     </div>

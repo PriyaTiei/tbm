@@ -7,6 +7,7 @@ import Select from "react-select";
 import axios from "axios";
 import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
+import PdfAttachmentList, { validatePdfFiles } from "./common/PdfAttachmentList";
 
 function ModalForm({ showModal, setShowModal, workDetail, itemId, mspecs }) {
   const handleClose = () => {
@@ -15,9 +16,67 @@ function ModalForm({ showModal, setShowModal, workDetail, itemId, mspecs }) {
   const { pS } = useSelector((state) => state.filters);
   const [selectedFile, setSelectedFile] = useState("");
   const [beforeImage, setImage] = useState("");
+  const [selectedPdfFiles, setSelectedPdfFiles] = useState([]);
+  const [beforePdfs, setBeforePdfs] = useState([]);
+  const pdfInputRef = React.useRef(null);
 
   const selectedFileHandler = (e) => {
     setSelectedFile(e.target.files[0]);
+  };
+
+  const selectedPdfHandler = (e) => {
+    const check = validatePdfFiles(e.target.files);
+    if (!check.valid) {
+      toast.error(check.error);
+      e.target.value = "";
+      setSelectedPdfFiles([]);
+      return;
+    }
+    setSelectedPdfFiles(check.files);
+  };
+
+  const uploadPdfs = (e) => {
+    e.preventDefault();
+    if (!selectedPdfFiles.length) {
+      toast.warn("Please select one or more .pdf files first");
+      return;
+    }
+    const formData = new FormData();
+    selectedPdfFiles.forEach((file) => formData.append("beforePdfs", file));
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/abnormality/uploadPdf`,
+        formData
+      )
+      .then((result) => {
+        const uploaded = result?.data?.beforePdfs || [];
+        if (uploaded.length) {
+          setBeforePdfs((prev) => Array.from(new Set([...prev, ...uploaded])));
+        }
+        setSelectedPdfFiles([]);
+        if (pdfInputRef.current) pdfInputRef.current.value = "";
+        toast.success(`${uploaded.length || 1} PDF(s) uploaded`);
+      })
+      .catch((err) => {
+        toast.error(
+          err?.response?.data?.message || "Failed to upload PDF(s). Max 10 MB per .pdf file."
+        );
+      });
+  };
+
+  const removePdf = (filename) => {
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/abnormality/removePdf`,
+        { type: "before", filename }
+      )
+      .then(() => {
+        setBeforePdfs((prev) => prev.filter((name) => name !== filename));
+        toast.success("PDF removed");
+      })
+      .catch((err) => {
+        toast.error(err?.response?.data?.message || "Failed to remove PDF");
+      });
   };
 
   let info = {};
@@ -94,6 +153,7 @@ function ModalForm({ showModal, setShowModal, workDetail, itemId, mspecs }) {
           spare,
           status,
           beforeImage,
+          beforePdfs,
           pS,
           m_spec: mspecs,
         }
@@ -260,6 +320,38 @@ function ModalForm({ showModal, setShowModal, workDetail, itemId, mspecs }) {
                 <i className="bi bi-check-circle-fill me-1"></i> Uploaded: {beforeImage}
               </small>
             )}
+            <hr className="my-2" />
+            <label className="form-label fw-semibold small mb-2 d-flex align-items-center gap-1.5">
+              <i className="bi bi-file-earmark-pdf-fill text-danger"></i>
+              Attach PDF Document(s) (Before, Multiple, max 10 MB each):
+            </label>
+            <div className="d-flex gap-2">
+              <input
+                ref={pdfInputRef}
+                type="file"
+                id="uploadBeforePdf"
+                className="form-control form-control-sm"
+                accept=".pdf,application/pdf"
+                multiple
+                onChange={selectedPdfHandler}
+                style={{ borderRadius: "6px" }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-danger text-nowrap px-3 fw-semibold"
+                onClick={uploadPdfs}
+                disabled={selectedPdfFiles.length === 0}
+                style={{ borderRadius: "6px" }}
+              >
+                Upload PDF(s)
+              </button>
+            </div>
+            <PdfAttachmentList
+              pdfs={beforePdfs}
+              folder="abnormalityPdf"
+              title="Attached Before PDFs"
+              onRemove={removePdf}
+            />
           </div>
         </form>
       </Modal.Body>

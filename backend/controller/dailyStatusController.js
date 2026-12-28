@@ -99,7 +99,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
   console.log(dailystatusAvailable);
 
   //////////////////////////////////////////////////////////////
-  // Check for tlVerify/glVerify and change results accordingly.
+  // Check for tlVerify/glVerify/amVerify and change results accordingly.
   // Added By Prasad Munaga
   //////////////////////////////////////////////////////////////
   if (!dailystatusAvailable) {
@@ -115,8 +115,14 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
         obj.result = result;
         obj.checkItem = cItem.id;
         obj.glVerify = cItem.glVerify;
-        obj.tlVerify = cItem.tlVerify;
+        obj.tlVerify = Boolean(cItem.tlVerify);
         obj.amVerify = Boolean(cItem.amVerify);
+        obj.tlPic1 = cItem.tlPic1 || null;
+        obj.tlPic2 = cItem.tlPic2 || null;
+        obj.glPic1 = cItem.glPic1 || null;
+        obj.glPic2 = cItem.glPic2 || null;
+        obj.amPic1 = cItem.amPic1 || null;
+        obj.amPic2 = cItem.amPic2 || null;
         obj.m_spec = dailystatusAvailable.m_spec;
         console.log("===>> " + dailystatusAvailable._id);
         obj.dailyStatusItemId = dailystatusAvailable._id;
@@ -131,7 +137,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
     dailystatusAvailable.remarks = remarks;
     dailystatusAvailable.checkedBy = checkedBy;
     dailystatusAvailable.m_spec = m_spec;
-    dailystatusAvailable.tlVerify = cItem.tlVerify;
+    dailystatusAvailable.tlVerify = Boolean(cItem.tlVerify);
     dailystatusAvailable.glVerify = cItem.glVerify;
     dailystatusAvailable.amVerify = Boolean(cItem.amVerify);
     const dailyStatus = await dailystatusAvailable.save({
@@ -154,7 +160,7 @@ exports.createDailyStatus = catchAsyncError(async (req, res, next) => {
       remarks,
       checkedBy,
       m_spec,
-      tlVerify: cItem.tlVerify,
+      tlVerify: Boolean(cItem.tlVerify),
       glVerify: cItem.glVerify,
       amVerify: Boolean(cItem.amVerify)
     });

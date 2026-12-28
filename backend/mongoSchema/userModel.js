@@ -26,6 +26,23 @@ const userSchema = new mongoose.Schema({
     type: Number,
     default: 10,
   },
+  isOnLeave: {
+    type: Boolean,
+    default: false,
+  },
+  leaveFrom: {
+    type: Date,
+    default: null,
+  },
+  leaveTo: {
+    type: Date,
+    default: null,
+  },
+  backupUser: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
 });
 
 userSchema.pre("save", async function (next) {

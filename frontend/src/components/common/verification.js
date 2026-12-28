@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Form, Modal } from 'react-bootstrap';
 import { Link, useLocation } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import { useCookies } from 'react-cookie';
 import { toast } from 'react-toastify';
 import axios from 'axios';
+import { login } from '../../redux/auth/AuthSlice';
 
 const Verification = ({ showModals, setShowModals }) => {
     const location = useLocation();
@@ -16,8 +18,20 @@ const Verification = ({ showModals, setShowModals }) => {
     const [activeList, setActiveList] = useState("toBeApproved");
 
     const handleCloses = () => setShow(false);
+    const dispatch = useDispatch();
+    const [cookies] = useCookies(['token']);
     const auth = useSelector((state) => state.auth);
+    const authToken = auth.token || cookies.token || "";
     const level = auth.user ? auth.user.level : 0;
+    const isAdmin = level >= 100 || String(auth.user?.role || "").trim().toLowerCase() === "admin";
+    const [showLeaveModal, setShowLeaveModal] = useState(false);
+    const [allApprovers, setAllApprovers] = useState([]);
+    const [leaveTargetId, setLeaveTargetId] = useState("");
+    const [leaveEnabled, setLeaveEnabled] = useState(false);
+    const [leaveFrom, setLeaveFrom] = useState("");
+    const [leaveTo, setLeaveTo] = useState("");
+    const [leaveBackupUser, setLeaveBackupUser] = useState("");
+    const [savingLeave, setSavingLeave] = useState(false);
     const roleStr = String(auth.user?.role || "").trim().toLowerCase();
     const effectiveRole =
         roleStr === "am" || (level >= 40 && level < 100)
@@ -78,11 +92,21 @@ const Verification = ({ showModals, setShowModals }) => {
         }
     };
 
-    const fetchVerificationData = () => {
-        if (!verifierCfg) return;
+    const fetchApprovers = () => {
         axios
             .get(
-                `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/${verifierCfg.listEndpoint}?ps=${filters.pS}`
+                `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/user/approvers`
+            )
+            .then((res) => setAllApprovers(res?.data?.approvers || []))
+            .catch(() => setAllApprovers([]));
+    };
+
+    const fetchVerificationData = () => {
+        if (!verifierCfg) return;
+        const userParam = auth.user?._id ? `&userId=${encodeURIComponent(auth.user._id)}` : "";
+        axios
+            .get(
+                `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/${verifierCfg.listEndpoint}?ps=${filters.pS}${userParam}`
             )
             .then((result) => {
                 const rawEntries = result?.data?.[verifierCfg.listKey] || [];
@@ -98,6 +122,10 @@ const Verification = ({ showModals, setShowModals }) => {
                         entryFor: entry.dailystatus?.entryFor,
                         result: entry.result,
                         pageNo: entry.pageNo,
+                        assignedPic1Name: entry.assignedPic1Name || null,
+                        assignedPic2Name: entry.assignedPic2Name || null,
+                        routeReason: entry.routeReason || "unassigned",
+                        pic1OnLeave: Boolean(entry.pic1OnLeave),
                     };
                 });
                 setTblData(extractedData);
@@ -107,13 +135,87 @@ const Verification = ({ showModals, setShowModals }) => {
             });
     };
 
+    const formatDateInput = (val) => {
+        if (!val) return "";
+        const d = new Date(val);
+        if (isNaN(d.getTime())) return "";
+        return d.toISOString().slice(0, 10);
+    };
+
+    const hydrateLeaveForm = (targetUser) => {
+        setLeaveEnabled(Boolean(targetUser?.isOnLeave));
+        setLeaveFrom(formatDateInput(targetUser?.leaveFrom));
+        setLeaveTo(formatDateInput(targetUser?.leaveTo));
+        setLeaveBackupUser(targetUser?.backupUser ? String(targetUser.backupUser) : "");
+    };
+
+    const openLeaveModal = () => {
+        const defaultTarget = isAdmin
+            ? (allApprovers[0] || auth.user)
+            : auth.user;
+        const targetId = defaultTarget?._id ? String(defaultTarget._id) : "";
+        setLeaveTargetId(targetId);
+        hydrateLeaveForm(defaultTarget);
+        setShowLeaveModal(true);
+    };
+
+    const handleLeaveTargetChange = (nextId) => {
+        setLeaveTargetId(nextId);
+        const found = allApprovers.find((u) => String(u._id) === String(nextId));
+        hydrateLeaveForm(found || null);
+    };
+
+    const handleSaveLeave = () => {
+        if (!leaveTargetId) {
+            toast.error("Select a user");
+            return;
+        }
+        if (leaveEnabled && leaveFrom && leaveTo && leaveFrom > leaveTo) {
+            toast.error("Leave 'From' date cannot be after 'To' date");
+            return;
+        }
+        if (leaveBackupUser && String(leaveBackupUser) === String(leaveTargetId)) {
+            toast.error("Backup user cannot be the same person");
+            return;
+        }
+        setSavingLeave(true);
+        axios
+            .put(
+                `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/user/${leaveTargetId}/leave`,
+                {
+                    isOnLeave: leaveEnabled,
+                    leaveFrom: leaveEnabled ? leaveFrom || null : null,
+                    leaveTo: leaveEnabled ? leaveTo || null : null,
+                    backupUser: leaveBackupUser || null,
+                },
+                authToken
+                    ? { headers: { Authorization: `Bearer ${authToken}` } }
+                    : undefined
+            )
+            .then((res) => {
+                const updatedUser = res?.data?.user;
+                toast.success(res?.data?.message || "Leave status updated");
+                if (updatedUser && String(updatedUser._id) === String(auth.user?._id)) {
+                    dispatch(login({ user: { ...auth.user, ...updatedUser }, token: authToken }));
+                }
+                setShowLeaveModal(false);
+                fetchApprovers();
+                fetchVerificationData();
+            })
+            .catch((err) => {
+                toast.error(err?.response?.data?.message || err.message);
+            })
+            .finally(() => setSavingLeave(false));
+    };
+
     useEffect(() => {
         fetchCommonData();
+        fetchApprovers();
     }, [filters.rS, filters.pS, location.key]);
 
     useEffect(() => {
         fetchVerificationData();
-    }, [effectiveRole, level, filters, location.key]);
+    }, [effectiveRole, level, filters, auth.user?._id, location.key]);
 
     const handleSelectAll = () => {
         setSelectAll(!selectAll);
@@ -320,11 +422,27 @@ const Verification = ({ showModals, setShowModals }) => {
                                 : "Historical overview of daily status verification across all lines."}
                         </p>
                     </div>
-                    <div>
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                        {(verifierCfg || isAdmin) && (
+                            <button
+                                type="button"
+                                className="btn btn-sm btn-outline-warning text-dark rounded-pill px-3 py-1 fw-semibold d-inline-flex align-items-center gap-1 shadow-sm"
+                                onClick={openLeaveModal}
+                            >
+                                <i className="bi bi-calendar-x"></i>
+                                <span>Set Leave / Backup</span>
+                            </button>
+                        )}
                         <span className="badge bg-light text-dark border px-3 py-2 rounded-pill shadow-sm">
                             <i className="bi bi-person-badge text-primary me-1"></i>
                             Role: {verifierCfg ? verifierCfg.label : level >= 100 ? "Admin" : "Member / Viewer"}
                         </span>
+                        {auth.user?.isOnLeave && (
+                            <span className="badge bg-warning text-dark px-3 py-2 rounded-pill shadow-sm">
+                                <i className="bi bi-exclamation-circle me-1"></i>
+                                On Leave
+                            </span>
+                        )}
                     </div>
                 </div>
             </div>
@@ -355,6 +473,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                     <th scope="col" style={{ minWidth: "95px" }}>Date</th>
                                     <th scope="col" style={{ textAlign: "center" }}>Status</th>
                                     <th scope="col" style={{ minWidth: "140px" }}>Remarks</th>
+                                    <th scope="col" style={{ minWidth: "140px" }}>Assigned PIC</th>
                                     <th scope="col" style={{ textAlign: "center" }}>Link</th>
                                 </tr>
                             </thead>
@@ -438,6 +557,31 @@ const Verification = ({ showModals, setShowModals }) => {
                                                 <td className="small text-muted" style={{ maxWidth: "180px", wordBreak: "break-word" }}>
                                                     {items?.remarks || "--"}
                                                 </td>
+                                                <td className="small">
+                                                    <div className="fw-semibold text-dark">
+                                                        {items?.assignedPic1Name || (effectiveRole === "am" ? "All AMs" : effectiveRole === "tl" ? "All TLs" : "All GLs")}
+                                                    </div>
+                                                    {items?.routeReason === "backup_leave" && (
+                                                        <span className="badge bg-warning-subtle text-dark border border-warning-subtle mt-1">
+                                                            Backup (PIC 1 on leave)
+                                                        </span>
+                                                    )}
+                                                    {items?.routeReason === "pic1_on_leave" && (
+                                                        <span className="badge bg-info-subtle text-info border border-info-subtle mt-1">
+                                                            On Leave → {items?.assignedPic2Name || "Role Fallback"}
+                                                        </span>
+                                                    )}
+                                                    {items?.routeReason === "escalated" && (
+                                                        <span className="badge bg-danger-subtle text-danger border border-danger-subtle mt-1">
+                                                            Escalated (Overdue)
+                                                        </span>
+                                                    )}
+                                                    {items?.routeReason === "escalated_no_backup" && (
+                                                        <span className="badge bg-danger-subtle text-danger border border-danger-subtle mt-1">
+                                                            Fallback (No backup)
+                                                        </span>
+                                                    )}
+                                                </td>
                                                 <td style={{ textAlign: "center" }} onClick={() => { handleNavigate(items?.entryFor); handlePages(items.pageNo); }}>
                                                     <Link
                                                         to={`/checkList?line=${encodeURIComponent(items?.line || "")}&processNo=${encodeURIComponent(items?.processNo || "")}`}
@@ -453,7 +597,7 @@ const Verification = ({ showModals, setShowModals }) => {
                                     })
                                 ) : (
                                     <tr>
-                                        <td colSpan={12} className="text-center py-5">
+                                        <td colSpan={14} className="text-center py-5">
                                             <div className="py-4">
                                                 <div className="d-inline-flex align-items-center justify-content-center bg-success bg-opacity-10 text-success rounded-circle mb-3" style={{ width: 64, height: 64 }}>
                                                     <i className="bi bi-check2-circle fs-1"></i>
@@ -629,6 +773,96 @@ const Verification = ({ showModals, setShowModals }) => {
                     </Button>
                     <Button variant="primary" className="rounded-pill px-4 fw-semibold" onClick={handleSubmit}>
                         Submit Comment
+                    </Button>
+                </Modal.Footer>
+            </Modal>
+
+            {/* Leave / Backup Modal */}
+            <Modal show={showLeaveModal} onHide={() => setShowLeaveModal(false)} centered>
+                <Modal.Header closeButton className="border-bottom">
+                    <Modal.Title className="fs-6 fw-bold d-flex align-items-center gap-2">
+                        <i className="bi bi-calendar-x text-warning"></i>
+                        Set Leave / Backup (PIC 2)
+                    </Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {isAdmin && (
+                        <Form.Group className="mb-3">
+                            <Form.Label className="fw-semibold small text-dark">User</Form.Label>
+                            <Form.Select
+                                value={leaveTargetId}
+                                onChange={(e) => handleLeaveTargetChange(e.target.value)}
+                            >
+                                {allApprovers.map((u) => (
+                                    <option key={u._id} value={u._id}>
+                                        {u.name} ({String(u.role || "").toUpperCase()}){u.isOnLeave ? " - On Leave" : ""}
+                                    </option>
+                                ))}
+                            </Form.Select>
+                        </Form.Group>
+                    )}
+                    <Form.Group className="mb-3">
+                        <Form.Check
+                            type="switch"
+                            id="leave-toggle-switch"
+                            label="Mark as On Leave (route pending approvals to PIC 2 / backup)"
+                            checked={leaveEnabled}
+                            onChange={(e) => setLeaveEnabled(e.target.checked)}
+                        />
+                    </Form.Group>
+                    {leaveEnabled && (
+                        <div className="row g-2 mb-3">
+                            <div className="col-6">
+                                <Form.Label className="fw-semibold small text-dark">From Date</Form.Label>
+                                <Form.Control
+                                    type="date"
+                                    value={leaveFrom}
+                                    onChange={(e) => setLeaveFrom(e.target.value)}
+                                />
+                            </div>
+                            <div className="col-6">
+                                <Form.Label className="fw-semibold small text-dark">To Date</Form.Label>
+                                <Form.Control
+                                    type="date"
+                                    value={leaveTo}
+                                    onChange={(e) => setLeaveTo(e.target.value)}
+                                />
+                            </div>
+                        </div>
+                    )}
+                    <Form.Group>
+                        <Form.Label className="fw-semibold small text-dark">
+                            Default Backup Person (used when card has no PIC 2)
+                        </Form.Label>
+                        <Form.Select
+                            value={leaveBackupUser}
+                            onChange={(e) => setLeaveBackupUser(e.target.value)}
+                        >
+                            <option value="">None</option>
+                            {allApprovers
+                                .filter((u) => String(u._id) !== String(leaveTargetId))
+                                .map((u) => (
+                                    <option key={u._id} value={u._id}>
+                                        {u.name} ({String(u.role || "").toUpperCase()}){u.isOnLeave ? " - On Leave" : ""}
+                                    </option>
+                                ))}
+                        </Form.Select>
+                        <Form.Text className="text-muted">
+                            Items overdue by 2+ days also automatically escalate to PIC 2 / backup.
+                        </Form.Text>
+                    </Form.Group>
+                </Modal.Body>
+                <Modal.Footer className="border-top py-2">
+                    <Button variant="light" className="rounded-pill px-3 border" onClick={() => setShowLeaveModal(false)}>
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="primary"
+                        className="rounded-pill px-4 fw-semibold"
+                        onClick={handleSaveLeave}
+                        disabled={savingLeave}
+                    >
+                        {savingLeave ? "Saving..." : "Save"}
                     </Button>
                 </Modal.Footer>
             </Modal>

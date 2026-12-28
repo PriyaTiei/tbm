@@ -12,7 +12,6 @@ import SummaryAbnormality from "./components/SummaryAbnormality";
 import SummaryCard from "./components/SummaryCard";
 import SmileCardAdd from "./components/SmileCardAdd";
 import PendingTask from "./components/PendingTask/PendingTask";
-import TeamLeader from "./components/TeamLeader/TeamLeader";
 import PendingSmileCard from "./components/PendingTask/PendingSmileCard";
 import AllMachineSmileCard from "./components/AllMachine/AllMachineSmileCard";
 import AlldelMachineSmileCard from "./components/AllMachine/AlldelMachineSmileCard";
@@ -100,7 +99,6 @@ function App() {
           <Route path="/allMachine" element={<AllMachine />} />
           <Route path="/delMachine" element={<DelMachine />} />
           <Route path="/pendingOld" element={<OldPending />} />
-          <Route path="/teamleader" element={<TeamLeader />} />
           <Route path="/holidays" element={<AddHoliday />} />
           <Route path="/verification" element={<Verification />} />
         </Routes>

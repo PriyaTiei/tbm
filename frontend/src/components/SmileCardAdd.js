@@ -9,6 +9,7 @@ import { useSelector } from "react-redux";
 // import FlavorForm from "./MultipleOptions";
 import { Button, Form, Row, Col } from "react-bootstrap";
 import { UTILITY_MASTER_MAP, FACILITY_MASTER_MAP, getActivePlantInfo } from "../config/plantEquipmentMaster";
+import PdfAttachmentList, { validatePdfFiles } from "./common/PdfAttachmentList";
 
 function SmileCardAdd() {
   const { pS } = useSelector((state) => state.filters);
@@ -32,9 +33,23 @@ function SmileCardAdd() {
 
   const [selectedFile, setSelectedFile] = useState("");
   const fileInputRef = useRef(null);
+  const [selectedPdfFiles, setSelectedPdfFiles] = useState([]);
+  const pdfInputRef = useRef(null);
+  const [pdfsNew, setPdfsNew] = useState([]);
 
   const selectedFileHandler = (e) => {
     setSelectedFile(e.target.files[0]);
+  };
+
+  const selectedPdfHandler = (e) => {
+    const check = validatePdfFiles(e.target.files);
+    if (!check.valid) {
+      toast.error(check.error);
+      e.target.value = "";
+      setSelectedPdfFiles([]);
+      return;
+    }
+    setSelectedPdfFiles(check.files);
   };
 
   const [actionNew, setActionNew] = useState("");
@@ -64,9 +79,27 @@ function SmileCardAdd() {
   const [wHrNew, setWHrNew] = useState("");
   const [workDetailNew, setWorkDetailNew] = useState("");
   const [workManpowerNew, setWorkManpowerNew] = useState("");
-  const [tlVerify, setVerifTL] = useState(false);
+  const [tlVerify, setTlVerify] = useState(false);
   const [glVerify, setGlVerify] = useState(false);
   const [amVerify, setAmVerify] = useState(false);
+  const [tlPic1, setTlPic1] = useState("");
+  const [tlPic2, setTlPic2] = useState("");
+  const [glPic1, setGlPic1] = useState("");
+  const [glPic2, setGlPic2] = useState("");
+  const [tlApprovers, setTlApprovers] = useState([]);
+  const [glApprovers, setGlApprovers] = useState([]);
+
+  useEffect(() => {
+    const baseUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}`;
+    axios
+      .get(`${baseUrl}/user/approvers?role=tl`)
+      .then((res) => setTlApprovers(res?.data?.approvers || []))
+      .catch(() => setTlApprovers([]));
+    axios
+      .get(`${baseUrl}/user/approvers?role=gl`)
+      .then((res) => setGlApprovers(res?.data?.approvers || []))
+      .catch(() => setGlApprovers([]));
+  }, []);
   const [workOnePointNew, setWorkOnePointNew] = useState("");
   const [workTimeNew, setWorkTimeNew] = useState("");
   const [yNew, setYNew] = useState([9999]);
@@ -90,8 +123,8 @@ function SmileCardAdd() {
 
   const optionsPS = isUtilityOrFacility
     ? [
-        { value: "P", label: "Maintenance Dept" },
-        { value: "S", label: "Service Dept" },
+        { value: "P", label: "Inhouse" },
+        { value: "S", label: "Vendor" },
       ]
     : [
         { value: "P", label: "Maintenance Dept" },
@@ -259,10 +292,62 @@ function SmileCardAdd() {
       });
   };
 
+  const uploadPdfs = (e) => {
+    e.preventDefault();
+    if (!selectedPdfFiles.length) {
+      toast.warning("Please select one or more .pdf files first");
+      return;
+    }
+    const formData = new FormData();
+    selectedPdfFiles.forEach((file) => formData.append("pdfs", file));
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/uploadPdf`,
+        formData
+      )
+      .then((result) => {
+        const uploaded = result?.data?.filenames || [];
+        if (uploaded.length) {
+          setPdfsNew((prev) => Array.from(new Set([...prev, ...uploaded])));
+        }
+        setSelectedPdfFiles([]);
+        if (pdfInputRef.current) pdfInputRef.current.value = "";
+        toast.success(`${uploaded.length || 1} PDF(s) uploaded successfully`);
+      })
+      .catch((err) => {
+        toast.error(
+          err?.response?.data?.message || "Failed to upload PDF(s). Max 10 MB per .pdf file."
+        );
+      });
+  };
+
+  const removePdf = (filename) => {
+    axios
+      .post(
+        `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/removePdf`,
+        { filename }
+      )
+      .then((result) => {
+        setPdfsNew((prev) => prev.filter((name) => name !== filename));
+        toast.success(result?.data?.message || "PDF removed successfully");
+      })
+      .catch((err) => {
+        toast.error(err?.response?.data?.message || "Failed to remove PDF");
+      });
+  };
+
   const saveData = (e) => {
     console.log(labelUnits)
     if (cycleNew) {
       e.preventDefault();
+      if (tlVerify && tlPic1 && tlPic2 && tlPic1 === tlPic2) {
+        toast.error("TL PIC 1 and TL PIC 2 cannot be the same person");
+        return;
+      }
+      if (glVerify && glPic1 && glPic2 && glPic1 === glPic2) {
+        toast.error("GL PIC 1 and GL PIC 2 cannot be the same person");
+        return;
+      }
       const formData = new FormData();
 
       let labelUnitss = labelUnits.filter((item) =>
@@ -272,6 +357,7 @@ function SmileCardAdd() {
       // formData.append("image", selectedFile);
 
       formData.append("images", imagesNew);
+      formData.append("pdfs", pdfsNew.join(","));
       //// formData.append("createdAt" ,createdAtNew);
 
       formData.append("action", actionNew);
@@ -288,6 +374,10 @@ function SmileCardAdd() {
       formData.append("tlVerify", tlVerify);
       formData.append("glVerify", glVerify);
       formData.append("amVerify", amVerify);
+      formData.append("tlPic1", tlVerify ? tlPic1 : "");
+      formData.append("tlPic2", tlVerify ? tlPic2 : "");
+      formData.append("glPic1", glVerify ? glPic1 : "");
+      formData.append("glPic2", glVerify ? glPic2 : "");
       formData.append("categoryCtrl", categoryCtrlNew);
       formData.append("commonItem", commonItemNew);
       formData.append("entryDate", new Date(Date.now()));
@@ -345,7 +435,9 @@ function SmileCardAdd() {
         <div className="tbm-header-actions">
           <span className="badge bg-light text-dark border px-3 py-2 fw-semibold">
             <i className="bi bi-building me-1 text-secondary"></i>
-            {pS === "S" ? "Production Dept" : "Maintenance Dept"}
+            {isUtilityOrFacility
+              ? (pS === "S" ? "Vendor" : "Inhouse")
+              : (pS === "S" ? "Production Dept" : "Maintenance Dept")}
           </span>
           <span className="tbm-required-pill">
             <i className="bi bi-asterisk"></i> Required Fields
@@ -750,22 +842,116 @@ function SmileCardAdd() {
                     <select
                       className="form-select tbm-select"
                       value={tlVerify}
-                      onChange={(e) => setVerifTL(e.target.value === "true" || e.target.value === true)}
+                      onChange={(e) => {
+                        const enabled = e.target.value === "true" || e.target.value === true;
+                        setTlVerify(enabled);
+                        if (!enabled) {
+                          setTlPic1("");
+                          setTlPic2("");
+                        }
+                      }}
                     >
                       <option value={false}>Not Required</option>
                       <option value={true}>Required</option>
                     </select>
+                    {tlVerify && (
+                      <div className="mt-2 d-flex flex-column gap-2">
+                        <div>
+                          <label className="tbm-label small mb-1">TL PIC 1</label>
+                          <select
+                            className="form-select tbm-select"
+                            value={tlPic1}
+                            onChange={(e) => {
+                              const nextPic1 = e.target.value;
+                              setTlPic1(nextPic1);
+                              if (nextPic1 && nextPic1 === tlPic2) setTlPic2("");
+                            }}
+                          >
+                            <option value="">All TLs (Unassigned)</option>
+                            {tlApprovers.map((u) => (
+                              <option key={u._id} value={u._id}>
+                                {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="tbm-label small mb-1">TL PIC 2 (Backup)</label>
+                          <select
+                            className="form-select tbm-select"
+                            value={tlPic2}
+                            onChange={(e) => setTlPic2(e.target.value)}
+                          >
+                            <option value="">None (Use user default backup)</option>
+                            {tlApprovers
+                              .filter((u) => String(u._id) !== String(tlPic1))
+                              .map((u) => (
+                                <option key={u._id} value={u._id}>
+                                  {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div className="col-12 col-sm-4">
                     <label className="tbm-label">GL Approval</label>
                     <select
                       className="form-select tbm-select"
                       value={glVerify}
-                      onChange={(e) => setGlVerify(e.target.value === "true" || e.target.value === true)}
+                      onChange={(e) => {
+                        const enabled = e.target.value === "true" || e.target.value === true;
+                        setGlVerify(enabled);
+                        if (!enabled) {
+                          setGlPic1("");
+                          setGlPic2("");
+                        }
+                      }}
                     >
                       <option value={false}>Not Required</option>
                       <option value={true}>Required</option>
                     </select>
+                    {glVerify && (
+                      <div className="mt-2 d-flex flex-column gap-2">
+                        <div>
+                          <label className="tbm-label small mb-1">GL PIC 1</label>
+                          <select
+                            className="form-select tbm-select"
+                            value={glPic1}
+                            onChange={(e) => {
+                              const nextPic1 = e.target.value;
+                              setGlPic1(nextPic1);
+                              if (nextPic1 && nextPic1 === glPic2) setGlPic2("");
+                            }}
+                          >
+                            <option value="">All GLs (Unassigned)</option>
+                            {glApprovers.map((u) => (
+                              <option key={u._id} value={u._id}>
+                                {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="tbm-label small mb-1">GL PIC 2 (Backup)</label>
+                          <select
+                            className="form-select tbm-select"
+                            value={glPic2}
+                            onChange={(e) => setGlPic2(e.target.value)}
+                          >
+                            <option value="">None (Use user default backup)</option>
+                            {glApprovers
+                              .filter((u) => String(u._id) !== String(glPic1))
+                              .map((u) => (
+                                <option key={u._id} value={u._id}>
+                                  {u.name}{u.isOnLeave ? " (On Leave)" : ""}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div className="col-12 col-sm-4">
                     <label className="tbm-label">AM Approval</label>
@@ -835,6 +1021,42 @@ function SmileCardAdd() {
                     placeholder="Auto-populated or enter filename"
                   />
                 </div>
+                <hr className="my-3" />
+                <label className="tbm-label mb-2">
+                  <i className="bi bi-file-earmark-pdf-fill text-danger me-1"></i>
+                  Reference PDFs (Multiple, max 10 MB each)
+                </label>
+                <div className="tbm-upload-controls">
+                  <input
+                    ref={pdfInputRef}
+                    type="file"
+                    id="uploadPdf"
+                    accept=".pdf,application/pdf"
+                    multiple
+                    className="form-control tbm-input"
+                    style={{ maxWidth: "260px" }}
+                    onChange={selectedPdfHandler}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline-danger fw-semibold"
+                    onClick={uploadPdfs}
+                    disabled={selectedPdfFiles.length === 0}
+                  >
+                    <i className="bi bi-cloud-arrow-up me-1"></i> Upload PDF(s)
+                  </button>
+                </div>
+                {selectedPdfFiles.length > 0 && (
+                  <div className="text-muted small mt-1">
+                    Selected: {selectedPdfFiles.map((f) => f.name).join(", ")}
+                  </div>
+                )}
+                <PdfAttachmentList
+                  pdfs={pdfsNew}
+                  folder="pdfs"
+                  title="Attached PDFs"
+                  onRemove={removePdf}
+                />
               </div>
             </div>
           </div>

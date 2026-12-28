@@ -25,7 +25,7 @@ export function getTitle(pathname) {
     case "/holidays":
       return "Holiday List";
     case "/verification":
-      return "TL/GL Verification";
+      return "TL/GL/AM Verification";
     case "/judgementHistory":
       return "Judgement History";
     default:

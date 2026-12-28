@@ -123,6 +123,36 @@ const dailyStatusVerificationSchema = new mongoose.Schema({
   amVerify: {
     type: Boolean,
     default: false
+  },
+  tlPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  tlPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  glPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  glPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  amPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  amPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
   }
 });
 

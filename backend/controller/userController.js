@@ -2,6 +2,7 @@ const catchAsyncError = require("../middleware/catchAsyncError");
 const UserModel = require("../mongoSchema/userModel");
 const ErrorHandler = require("../util/errorHandling");
 const { sendToken } = require("../util/sendToken");
+const { normalizeId, toUtcDayBoundary } = require("../util/verificationRouting");
 const jwt = require("jsonwebtoken")
 
 const ROLE_TO_LEVEL = {
@@ -123,6 +124,116 @@ exports.getUsers = catchAsyncError(async (req, res, next) => {
   const totalUsers = users.length;
 
   return  res.status(201).json({ success: true, totalUsers, users });
+});
+
+exports.getApprovers = catchAsyncError(async (req, res, next) => {
+  const roleParam = String(req.query.role || "").trim().toLowerCase();
+  let filter;
+  if (roleParam === "tl") {
+    filter = {
+      $or: [
+        { role: "tl" },
+        { level: { $gte: 20, $lt: 30 } },
+      ],
+    };
+  } else if (roleParam === "gl") {
+    filter = {
+      $or: [
+        { role: "gl" },
+        { level: { $gte: 30, $lt: 40 } },
+      ],
+    };
+  } else if (roleParam === "am") {
+    filter = {
+      $or: [
+        { role: "am" },
+        { level: { $gte: 40, $lt: 100 } },
+      ],
+    };
+  } else {
+    filter = {
+      $or: [
+        { role: { $in: ["tl", "gl", "am"] } },
+        { level: { $gte: 20, $lt: 100 } },
+      ],
+    };
+  }
+
+  const query = UserModel.find(filter);
+  const rawUsers =
+    query && typeof query.select === "function"
+      ? await query
+          .select("_id name email role level isOnLeave leaveFrom leaveTo backupUser")
+          .sort({ name: 1 })
+          .lean()
+      : await query;
+
+  const approvers = (Array.isArray(rawUsers) ? rawUsers : []).map((u) => ({
+    _id: u._id,
+    name: u.name,
+    email: u.email || null,
+    role: u.role,
+    level: u.level,
+    isOnLeave: Boolean(u.isOnLeave),
+    leaveFrom: u.leaveFrom || null,
+    leaveTo: u.leaveTo || null,
+    backupUser: u.backupUser || null,
+  }));
+
+  return res.status(200).json({ success: true, approvers });
+});
+
+exports.updateUserLeave = catchAsyncError(async (req, res, next) => {
+  const targetUserId = normalizeId(req.params.id);
+  const actorId = normalizeId(req.user?._id);
+  const isAdmin = Number(req.user?.level || 0) >= 100 || String(req.user?.role || "").toLowerCase() === "admin";
+
+  if (!targetUserId) {
+    return next(new ErrorHandler("Valid user id is required", 400));
+  }
+  if (!isAdmin && actorId !== targetUserId) {
+    return next(new ErrorHandler("You can only update your own leave status", 403));
+  }
+
+  const { isOnLeave, leaveFrom, leaveTo, backupUser } = req.body || {};
+  const enabled = isOnLeave === true || String(isOnLeave || "").trim().toLowerCase() === "true";
+  const parsedFrom = enabled && leaveFrom ? toUtcDayBoundary(leaveFrom, false) : null;
+  const parsedTo = enabled && leaveTo ? toUtcDayBoundary(leaveTo, true) : null;
+  const parsedBackup = normalizeId(backupUser);
+
+  if (parsedFrom && parsedTo && parsedFrom.getTime() > parsedTo.getTime()) {
+    return next(new ErrorHandler("Leave 'From' date cannot be after 'To' date", 400));
+  }
+  if (parsedBackup && parsedBackup === targetUserId) {
+    return next(new ErrorHandler("Backup user cannot be the same as the user on leave", 400));
+  }
+
+  const targetUser = await UserModel.findById(targetUserId);
+  if (!targetUser) {
+    return next(new ErrorHandler("User not found", 404));
+  }
+
+  targetUser.isOnLeave = enabled;
+  targetUser.leaveFrom = parsedFrom;
+  targetUser.leaveTo = parsedTo;
+  targetUser.backupUser = parsedBackup || null;
+  await targetUser.save({ validateBeforeSave: false });
+
+  return res.status(200).json({
+    success: true,
+    message: enabled ? "Leave status updated" : "Leave status cleared",
+    user: {
+      _id: targetUser._id,
+      name: targetUser.name,
+      email: targetUser.email || null,
+      role: targetUser.role,
+      level: targetUser.level,
+      isOnLeave: Boolean(targetUser.isOnLeave),
+      leaveFrom: targetUser.leaveFrom || null,
+      leaveTo: targetUser.leaveTo || null,
+      backupUser: targetUser.backupUser || null,
+    },
+  });
 });
 
 exports.deleteUser = catchAsyncError(async (req, res, next) => {

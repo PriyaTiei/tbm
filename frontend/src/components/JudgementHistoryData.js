@@ -302,7 +302,7 @@ const JudgementHistoryData = ({ checkItem, byData = "no" }) => {
     };
   }, [checkItem, byData, historyQueryStr, location.key]);
 
-  // Toggle Verification (TL/GL)
+  // Toggle Verification (TL/GL/AM)
   const verifyToggle = (targetRole, currentStatus, id) => {
     const nextStatus = !currentStatus;
     // Optimistic update

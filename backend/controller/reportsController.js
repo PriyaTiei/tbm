@@ -672,7 +672,9 @@ const ErrorHandler = require("../util/errorHandling");
 const HolidayCalendarModel = require("../mongoSchema/holidayCalendarModel");
 const { ObjectId } = require("../util/getObjectType");
 const DailyStatusVerificationModel = require("../mongoSchema/dailyStatusVerificationModel");
+const UserModel = require("../mongoSchema/userModel");
 const ApiFeatureHead = require("../util/apiFeatureHead");
+const { resolveStageVisibility } = require("../util/verificationRouting");
 const {
   escapeRegex,
   normalizeYMD,
@@ -1343,7 +1345,25 @@ const fetchRoleVerifyItems = async (req, role) => {
     },
   ]);
 
-  const filteredList = rawList.filter((entry) => {
+  const viewerId = req.query.userId || null;
+  const usersById = new Map();
+  if (typeof UserModel?.find === "function") {
+    const query = UserModel.find({});
+    const userDocs =
+      query && typeof query.select === "function"
+        ? await query.select("_id name email role level isOnLeave leaveFrom leaveTo backupUser").lean()
+        : await query;
+    if (Array.isArray(userDocs)) {
+      userDocs.forEach((u) => {
+        if (u && u._id) usersById.set(String(u._id), u);
+      });
+    }
+  }
+
+  const now = new Date();
+  const filteredList = [];
+
+  for (const entry of rawList) {
     const ci = (entry.item && entry.item[0]) || {};
     const ds = entry.dailystatus || {};
     const isNg = String(entry.result || ds.result || "").trim().toUpperCase() === "NG";
@@ -1356,17 +1376,39 @@ const fetchRoleVerifyItems = async (req, role) => {
     const glDone = Boolean(ds.gl || ds.glBy || ds.glAt);
     const amDone = Boolean(ds.am || ds.amBy || ds.amAt);
 
+    let stageReady = false;
     if (role === "tl") {
-      return tlRequired && !tlDone;
+      stageReady = tlRequired && !tlDone;
+    } else if (role === "gl") {
+      stageReady = glRequired && !glDone && (!tlRequired || tlDone);
+    } else if (role === "am") {
+      stageReady = amRequired && !amDone && (!tlRequired || tlDone) && (!glRequired || glDone);
+    } else {
+      stageReady = Boolean(entry[verifyField] || ci[verifyField] || isNg);
     }
-    if (role === "gl") {
-      return glRequired && !glDone && (!tlRequired || tlDone);
-    }
-    if (role === "am") {
-      return amRequired && !amDone && (!tlRequired || tlDone) && (!glRequired || glDone);
-    }
-    return Boolean(entry[verifyField] || ci[verifyField] || isNg);
-  });
+
+    if (!stageReady) continue;
+
+    const visibility = resolveStageVisibility({
+      role,
+      entry,
+      checkItem: ci,
+      viewerId,
+      usersById,
+      now,
+    });
+
+    if (!visibility.visible) continue;
+
+    entry.assignedPic1Id = visibility.pic1Id;
+    entry.assignedPic2Id = visibility.pic2Id;
+    entry.assignedPic1Name = visibility.assignedPic1Name;
+    entry.assignedPic2Name = visibility.assignedPic2Name;
+    entry.routeReason = visibility.routeReason;
+    entry.pic1OnLeave = visibility.pic1OnLeave;
+    entry.escalated = visibility.escalated;
+    filteredList.push(entry);
+  }
 
   await Promise.all(
     filteredList.map(async (item) => {

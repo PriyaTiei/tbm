@@ -821,23 +821,51 @@ const ErrorHandler = require("../util/errorHandling");
 const mongoose = require('mongoose');
 const PendingTask = require("../mongoSchema/pendingTaskModel");
 const CardRaisedModel = require("../mongoSchema/cardRaisedModel");
+const { normalizeId } = require("../util/verificationRouting");
+
+const parseOptionalUserId = (value) => normalizeId(value);
+
+const isBooleanTrue = (value) =>
+  value === true || String(value || "").trim().toLowerCase() === "true";
 
 const IMAGE_UPLOAD_DIR = path.resolve(path.join(__dirname, "../public/images"));
+const PDF_UPLOAD_DIR = path.resolve(path.join(__dirname, "../public/pdfs"));
 
-function removeUploadedImageFile(filename) {
+function removeUploadedFileFromDir(dir, filename) {
   const safeName = filename ? path.basename(String(filename).trim()) : "";
   if (!safeName || safeName === "." || safeName === ".." || safeName === "undefined" || safeName === "null") {
     return;
   }
-  const filePath = path.resolve(IMAGE_UPLOAD_DIR, safeName);
-  if (!filePath.startsWith(IMAGE_UPLOAD_DIR + path.sep)) return;
+  const filePath = path.resolve(dir, safeName);
+  if (!filePath.startsWith(dir + path.sep)) return;
   try {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
   } catch (err) {
-    console.warn("Could not delete image file from disk:", err.message);
+    console.warn("Could not delete uploaded file from disk:", err.message);
   }
+}
+
+function removeUploadedImageFile(filename) {
+  removeUploadedFileFromDir(IMAGE_UPLOAD_DIR, filename);
+}
+
+function removeUploadedPdfFile(filename) {
+  removeUploadedFileFromDir(PDF_UPLOAD_DIR, filename);
+}
+
+function parseFileListArray(value) {
+  const list = Array.isArray(value)
+    ? value.map((item) => String(item || "").trim())
+    : value === undefined || value === null
+    ? []
+    : String(value)
+        .split(",")
+        .map((item) => item.trim());
+  return Array.from(
+    new Set(list.filter((item) => item && item !== "undefined" && item !== "null"))
+  );
 }
 
 async function addMeassurementFieldSpec(headCheckList) {
@@ -1292,6 +1320,7 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     cycle,
     d,
     images,
+    pdfs,
     line,
     model,
     processNo,
@@ -1323,7 +1352,33 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     tlVerify,
     glVerify,
     amVerify,
+    tlPic1,
+    tlPic2,
+    glPic1,
+    glPic2,
+    amPic1,
+    amPic2,
   } = req.body;
+
+  const parsedTlVerify = tlVerify !== undefined ? isBooleanTrue(tlVerify) : undefined;
+  const parsedGlVerify = glVerify !== undefined ? isBooleanTrue(glVerify) : undefined;
+  const parsedAmVerify = amVerify !== undefined ? isBooleanTrue(amVerify) : undefined;
+  const parsedTlPic1 = tlPic1 !== undefined ? (parsedTlVerify === false ? null : parseOptionalUserId(tlPic1)) : undefined;
+  const parsedTlPic2 = tlPic2 !== undefined ? (parsedTlVerify === false ? null : parseOptionalUserId(tlPic2)) : undefined;
+  const parsedGlPic1 = glPic1 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic1)) : undefined;
+  const parsedGlPic2 = glPic2 !== undefined ? (parsedGlVerify === false ? null : parseOptionalUserId(glPic2)) : undefined;
+  const parsedAmPic1 = amPic1 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic1)) : undefined;
+  const parsedAmPic2 = amPic2 !== undefined ? (parsedAmVerify === false ? null : parseOptionalUserId(amPic2)) : undefined;
+
+  if (parsedTlPic1 && parsedTlPic2 && parsedTlPic1 === parsedTlPic2) {
+    return next(new ErrorHandler("TL PIC 1 and TL PIC 2 cannot be the same user", 400));
+  }
+  if (parsedGlPic1 && parsedGlPic2 && parsedGlPic1 === parsedGlPic2) {
+    return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
+  }
+  if (parsedAmPic1 && parsedAmPic2 && parsedAmPic1 === parsedAmPic2) {
+    return next(new ErrorHandler("AM PIC 1 and AM PIC 2 cannot be the same user", 400));
+  }
 
   const intD = parseScheduleIntArray(d);
   const intW = parseScheduleIntArray(w);
@@ -1370,14 +1425,23 @@ exports.saveData = catchAsyncError(async (req, res, next) => {
     y: intY,
     group,
     m_spec: jsonMSpec,
-    tlVerify,
+    ...(tlVerify !== undefined ? { tlVerify } : {}),
     glVerify,
     ...(amVerify !== undefined ? { amVerify } : {}),
+    ...(parsedTlPic1 !== undefined ? { tlPic1: parsedTlPic1 } : {}),
+    ...(parsedTlPic2 !== undefined ? { tlPic2: parsedTlPic2 } : {}),
+    ...(parsedGlPic1 !== undefined ? { glPic1: parsedGlPic1 } : {}),
+    ...(parsedGlPic2 !== undefined ? { glPic2: parsedGlPic2 } : {}),
+    ...(parsedAmPic1 !== undefined ? { amPic1: parsedAmPic1 } : {}),
+    ...(parsedAmPic2 !== undefined ? { amPic2: parsedAmPic2 } : {}),
     updatedAt: new Date(),
   };
 
   if (images !== undefined) {
     updatePayload.images = parseImagesArray(images);
+  }
+  if (pdfs !== undefined) {
+    updatePayload.pdfs = parseFileListArray(pdfs);
   }
 
   try {
@@ -1583,6 +1647,117 @@ exports.removeImage = catchAsyncError(async (req, res, next) => {
   }
 });
 
+exports.uploadPdf = catchAsyncError(async (req, res, next) => {
+  const collected = [];
+  if (Array.isArray(req.files)) {
+    collected.push(...req.files);
+  } else if (req.files && typeof req.files === "object") {
+    if (Array.isArray(req.files.pdfs)) collected.push(...req.files.pdfs);
+    if (Array.isArray(req.files.pdf)) collected.push(...req.files.pdf);
+  }
+  if (req.file) {
+    collected.push(req.file);
+  }
+
+  if (collected.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: "Failed to upload PDF, choose a valid .pdf file (max 10 MB)",
+    });
+  }
+
+  const uploadedFilenames = collected.map((f) => f.filename).filter(Boolean);
+  const rawId = req.body ? req.body._id : undefined;
+  const _id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+
+  if (!_id || _id === "undefined" || _id === "null") {
+    return res.status(200).json({
+      success: true,
+      message: "PDF(s) uploaded successfully",
+      files: collected,
+      filenames: uploadedFilenames,
+    });
+  }
+
+  try {
+    const existingDoc = await HeadModel.findById(_id);
+    if (!existingDoc) {
+      uploadedFilenames.forEach(removeUploadedPdfFile);
+      return res.status(404).json({
+        success: false,
+        message: "Check item not found for uploaded PDF",
+      });
+    }
+    const mergedPdfs = Array.from(
+      new Set([...parseFileListArray(existingDoc.pdfs), ...uploadedFilenames])
+    );
+    await HeadModel.findByIdAndUpdate(_id, { pdfs: mergedPdfs }, { new: true });
+    return res.status(200).json({
+      success: true,
+      message: "PDF(s) uploaded successfully",
+      files: collected,
+      filenames: uploadedFilenames,
+      pdfs: mergedPdfs,
+    });
+  } catch (err) {
+    uploadedFilenames.forEach(removeUploadedPdfFile);
+    console.log("uploadPdf error:", err);
+    return res.status(400).json({
+      success: false,
+      message: "PDF upload failed",
+    });
+  }
+});
+
+exports.removePdf = catchAsyncError(async (req, res, next) => {
+  const rawId = req.body?._id ?? req.query?._id ?? req.params?.id;
+  const rawFilename = req.body?.filename ?? req.query?.filename;
+  const _id = rawId !== undefined && rawId !== null ? String(rawId).trim() : "";
+  const targets = parseFileListArray(rawFilename);
+
+  if (!_id || _id === "undefined" || _id === "null") {
+    targets.forEach(removeUploadedPdfFile);
+    return res.status(200).json({
+      success: true,
+      message: "PDF removed successfully",
+    });
+  }
+
+  try {
+    const existingDoc = await HeadModel.findById(_id);
+    if (!existingDoc) {
+      return res.status(404).json({
+        success: false,
+        message: "Check item not found",
+      });
+    }
+    if (targets.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "PDF filename is required",
+      });
+    }
+    const targetSet = new Set(targets);
+    const remainingPdfs = parseFileListArray(existingDoc.pdfs).filter(
+      (name) => !targetSet.has(name)
+    );
+    await HeadModel.findByIdAndUpdate(_id, { pdfs: remainingPdfs }, { new: true });
+    targets.forEach(removeUploadedPdfFile);
+
+    return res.status(200).json({
+      success: true,
+      message: "PDF removed successfully",
+      pdfs: remainingPdfs,
+    });
+  } catch (err) {
+    console.log("removePdf error:", err);
+    return res.status(400).json({
+      success: false,
+      message: "Failed to remove PDF",
+    });
+  }
+});
+
 exports.insertData = catchAsyncError(async (req, res, next) => {
   console.log(req.body);
 
@@ -1593,6 +1768,7 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
     cycle,
     d,
     images,
+    pdfs,
     line,
     model,
     processNo,
@@ -1620,16 +1796,43 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
     y,
     group,
     m_spec,
-    glVerify,
     tlVerify,
-    amVerify
+    glVerify,
+    amVerify,
+    tlPic1,
+    tlPic2,
+    glPic1,
+    glPic2,
+    amPic1,
+    amPic2,
   } = req.body;
+
+  const insertTlVerify = isBooleanTrue(tlVerify);
+  const insertGlVerify = isBooleanTrue(glVerify);
+  const insertAmVerify = isBooleanTrue(amVerify);
+  const insertTlPic1 = insertTlVerify ? parseOptionalUserId(tlPic1) : null;
+  const insertTlPic2 = insertTlVerify ? parseOptionalUserId(tlPic2) : null;
+  const insertGlPic1 = insertGlVerify ? parseOptionalUserId(glPic1) : null;
+  const insertGlPic2 = insertGlVerify ? parseOptionalUserId(glPic2) : null;
+  const insertAmPic1 = insertAmVerify ? parseOptionalUserId(amPic1) : null;
+  const insertAmPic2 = insertAmVerify ? parseOptionalUserId(amPic2) : null;
+
+  if (insertTlPic1 && insertTlPic2 && insertTlPic1 === insertTlPic2) {
+    return next(new ErrorHandler("TL PIC 1 and TL PIC 2 cannot be the same user", 400));
+  }
+  if (insertGlPic1 && insertGlPic2 && insertGlPic1 === insertGlPic2) {
+    return next(new ErrorHandler("GL PIC 1 and GL PIC 2 cannot be the same user", 400));
+  }
+  if (insertAmPic1 && insertAmPic2 && insertAmPic1 === insertAmPic2) {
+    return next(new ErrorHandler("AM PIC 1 and AM PIC 2 cannot be the same user", 400));
+  }
 
   const intD = parseScheduleIntArray(d);
   const intW = parseScheduleIntArray(w);
   const intM = parseScheduleIntArray(m);
   const intY = parseScheduleIntArray(y);
   const cleanImages = parseImagesArray(images);
+  const cleanPdfs = parseFileListArray(pdfs);
 
   // save in mongo db
   const jsonMSpec = parseMSpec(m_spec);
@@ -1642,6 +1845,7 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       cycle,
       d: intD,
       images: cleanImages,
+      pdfs: cleanPdfs,
       line,
       model,
       processNo,
@@ -1668,9 +1872,15 @@ exports.insertData = catchAsyncError(async (req, res, next) => {
       y: intY,
       group,
       m_spec: jsonMSpec,
+      ...(tlVerify !== undefined ? { tlVerify } : {}),
       glVerify,
-      tlVerify,
       ...(amVerify !== undefined ? { amVerify } : {}),
+      tlPic1: insertTlPic1,
+      tlPic2: insertTlPic2,
+      glPic1: insertGlPic1,
+      glPic2: insertGlPic2,
+      amPic1: insertAmPic1,
+      amPic2: insertAmPic2,
     });
     return res.status(200).json({
       success: true,

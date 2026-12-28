@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import styles from "../styles/smilecard.module.css";
 import { useSelector } from "react-redux";
+import PdfAttachmentList from "../common/PdfAttachmentList";
 
 export default function AlldelMachineSmileCardDetails({ list }) { 
 
@@ -17,6 +18,7 @@ export default function AlldelMachineSmileCardDetails({ list }) {
     criterion,
     action,
     images,
+    pdfs,
     _id,
     pS,
     value,   
@@ -333,6 +335,7 @@ export default function AlldelMachineSmileCardDetails({ list }) {
           }}
         ></img>
         <div>{image}</div>
+        <PdfAttachmentList pdfs={pdfs} folder="pdfs" title="Reference PDFs" />
       </div>
 
       <div className="col-sm-5 bg-secondary">

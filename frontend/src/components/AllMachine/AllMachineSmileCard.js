@@ -5,6 +5,7 @@ import AllMachineSmileCardDetails from "./AllMachineCardDetails";
 import axios from "axios";
 import { toast } from "react-toastify";
 import SmileCardModify from "../SmileCardModify";
+
 import JudgementHistoryModel from "../JudgementHistoryModel";
 
 export default function AllMachineSmileCard() {
@@ -206,7 +207,7 @@ export default function AllMachineSmileCard() {
         </div>
 
 
-        {level >= 20 && (
+        {level >= 10 && (
           <button className="btn btn-warning mx-2" onClick={modifyHandler}>
             <i
               className="bi bi-pencil"

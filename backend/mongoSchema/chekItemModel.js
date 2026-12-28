@@ -84,6 +84,7 @@ const checkItemSchema = new mongoose.Schema({
     type: String,
   },
   images: [{ type: String }],
+  pdfs: [{ type: String }],
   createdAt: {
     type: Date,
     default: Date.now,
@@ -149,6 +150,36 @@ const checkItemSchema = new mongoose.Schema({
   amVerify: {
     type: Boolean,
     default: false
+  },
+  tlPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  tlPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  glPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  glPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  amPic1: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
+  },
+  amPic2: {
+    type: mongoose.Schema.ObjectId,
+    ref: "users",
+    default: null,
   },
   isDeleted: {
     type: Boolean,

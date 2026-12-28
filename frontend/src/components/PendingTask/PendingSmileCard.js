@@ -1,12 +1,12 @@
 import React, { useEffect, useState, useMemo, Fragment } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { useDispatch, useSelector } from "react-redux";  
+import { useDispatch, useSelector } from "react-redux";
 import PendingSmileCardDetails from "./PendingSmileCardDetails";
 import SmileCardModify from "../SmileCardModify";
 import { setCheckedBy } from "../../redux/checkedBy";
-import axios from "axios"; 
+import axios from "axios";
 
-export default function PendingSmileCard() { 
+export default function PendingSmileCard() {
   const reduxProcessData = useSelector((state) => state.processData.processData);
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -39,7 +39,7 @@ export default function PendingSmileCard() {
       if (stored && (!urlProcessNo || !storedProcessNo || storedProcessNo === urlProcessNo)) {
         return JSON.parse(stored);
       }
-    } catch (e) {}
+    } catch (e) { }
     return [];
   }, [location.state, reduxProcessData, urlProcessNo]);
 
@@ -100,13 +100,13 @@ export default function PendingSmileCard() {
     }
     try {
       setList(undefined);
-      const response = await axios.get(`http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/machine/${processData[idIndex].checkItem}`); 
+      const response = await axios.get(`http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}/head/machine/${processData[idIndex].checkItem}`);
       let data = response.data;
       setList(data.data);
     } catch (error) {
       console.error(error);
     }
-  }; 
+  };
 
   useEffect(() => {
     getMachineById();
@@ -146,10 +146,10 @@ export default function PendingSmileCard() {
     setModify((prev) => !prev);
   };
 
-  const counts = processData.length; 
+  const counts = processData.length;
 
   let disabledPrevious = page < 2 ? "disabled" : null;
-  let disabledNext = page < counts ? null : "disabled"; 
+  let disabledNext = page < counts ? null : "disabled";
 
 
   const checkedByHandler = (e) => {
@@ -158,7 +158,7 @@ export default function PendingSmileCard() {
 
   useEffect(() => {
     dispatch(setCheckedBy(checkedByCurrent))
-  }, [checkedByCurrent]) 
+  }, [checkedByCurrent])
 
   const activeEntry = processData[idIndex];
   const activeEntryDate = activeEntry?.pendingDate || activeEntry?.entryDates?.[0] || "";
@@ -211,7 +211,7 @@ export default function PendingSmileCard() {
             Saved ({completedIds[activeEntryKey]})
           </span>
         )}
-        {level >= 20 && list && (
+        {level >= 10 && list && (
           <button className="btn btn-warning mx-2" onClick={modifyHandler}>
             <i
               className="bi bi-pencil"
@@ -221,14 +221,14 @@ export default function PendingSmileCard() {
           </button>
         )}
         {level >= 10 && (
-            <input
-              type="text"
-              className="mx-2"
-              placeholder="Checked by"
-              value={checkedByCurrent}
-              onChange={checkedByHandler}
-            />
-          )}
+          <input
+            type="text"
+            className="mx-2"
+            placeholder="Checked by"
+            value={checkedByCurrent}
+            onChange={checkedByHandler}
+          />
+        )}
 
       </div>
       {modify && list ? (

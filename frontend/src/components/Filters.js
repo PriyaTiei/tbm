@@ -942,7 +942,7 @@ function Filters() {
               <span>Schedule List</span>
             </button>
 
-            {/* TL/GL Verification */}
+            {/* TL/GL/AM Verification */}
             {level >= 20 && (
               <Link to="/verification" style={{ textDecoration: "none" }}>
                 <button
