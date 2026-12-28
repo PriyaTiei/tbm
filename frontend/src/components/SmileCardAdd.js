@@ -71,11 +71,8 @@ function SmileCardAdd() {
   const [tlPic2, setTlPic2] = useState("");
   const [glPic1, setGlPic1] = useState("");
   const [glPic2, setGlPic2] = useState("");
-  const [amPic1, setAmPic1] = useState("");
-  const [amPic2, setAmPic2] = useState("");
   const [tlApprovers, setTlApprovers] = useState([]);
   const [glApprovers, setGlApprovers] = useState([]);
-  const [amApprovers, setAmApprovers] = useState([]);
 
   useEffect(() => {
     const baseUrl = `http://${process.env.REACT_APP_HOST}:${process.env.REACT_APP_PORT}`;
@@ -87,10 +84,6 @@ function SmileCardAdd() {
       .get(`${baseUrl}/user/approvers?role=gl`)
       .then((res) => setGlApprovers(res?.data?.approvers || []))
       .catch(() => setGlApprovers([]));
-    axios
-      .get(`${baseUrl}/user/approvers?role=am`)
-      .then((res) => setAmApprovers(res?.data?.approvers || []))
-      .catch(() => setAmApprovers([]));
   }, []);
   const [workOnePointNew, setWorkOnePointNew] = useState("");
   const [workTimeNew, setWorkTimeNew] = useState("");
@@ -296,10 +289,6 @@ function SmileCardAdd() {
         toast.error("GL PIC 1 and GL PIC 2 cannot be the same person");
         return;
       }
-      if (amVerify && amPic1 && amPic2 && amPic1 === amPic2) {
-        toast.error("AM PIC 1 and AM PIC 2 cannot be the same person");
-        return;
-      }
       const formData = new FormData();
 
       let labelUnitss = labelUnits.filter((item) =>
@@ -329,8 +318,6 @@ function SmileCardAdd() {
       formData.append("tlPic2", tlVerify ? tlPic2 : "");
       formData.append("glPic1", glVerify ? glPic1 : "");
       formData.append("glPic2", glVerify ? glPic2 : "");
-      formData.append("amPic1", amVerify ? amPic1 : "");
-      formData.append("amPic2", amVerify ? amPic2 : "");
       formData.append("categoryCtrl", categoryCtrlNew);
       formData.append("commonItem", commonItemNew);
       formData.append("entryDate", new Date(Date.now()));
@@ -911,58 +898,11 @@ function SmileCardAdd() {
                     <select
                       className="form-select tbm-select"
                       value={amVerify}
-                      onChange={(e) => {
-                        const enabled = e.target.value === "true" || e.target.value === true;
-                        setAmVerify(enabled);
-                        if (!enabled) {
-                          setAmPic1("");
-                          setAmPic2("");
-                        }
-                      }}
+                      onChange={(e) => setAmVerify(e.target.value === "true" || e.target.value === true)}
                     >
                       <option value={false}>Not Required</option>
                       <option value={true}>Required</option>
                     </select>
-                    {amVerify && (
-                      <div className="mt-2 d-flex flex-column gap-2">
-                        <div>
-                          <label className="tbm-label small mb-1">AM PIC 1</label>
-                          <select
-                            className="form-select tbm-select"
-                            value={amPic1}
-                            onChange={(e) => {
-                              const nextPic1 = e.target.value;
-                              setAmPic1(nextPic1);
-                              if (nextPic1 && nextPic1 === amPic2) setAmPic2("");
-                            }}
-                          >
-                            <option value="">All AMs (Unassigned)</option>
-                            {amApprovers.map((u) => (
-                              <option key={u._id} value={u._id}>
-                                {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="tbm-label small mb-1">AM PIC 2 (Backup)</label>
-                          <select
-                            className="form-select tbm-select"
-                            value={amPic2}
-                            onChange={(e) => setAmPic2(e.target.value)}
-                          >
-                            <option value="">None (Use user default backup)</option>
-                            {amApprovers
-                              .filter((u) => String(u._id) !== String(amPic1))
-                              .map((u) => (
-                                <option key={u._id} value={u._id}>
-                                  {u.name}{u.isOnLeave ? " (On Leave)" : ""}
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
               </div>
