@@ -14,7 +14,8 @@ utility_server_url = "http://10.82.126.73:5082"
 
 production_to_email = "yousuf@tiei.toyota-industries.com, benjamindavid.s@tiei.toyota-industries.com, priyanka.k@tiei.toyota-industries.com"
 maintainance_to_email = "yousuf@tiei.toyota-industries.com, benjamindavid.s@tiei.toyota-industries.com, priyanka.k@tiei.toyota-industries.com"
-utility_to_email = production_to_email
+utility_to_email = "channaveeraiah.s@tiei.toyota-industries.com, anil.j@tiei.toyota-industries.com, sivakumar@tiei.toyota-industries.com, puttappa.e@tiei.toyota-industries.com, vijayakumara.ns@tiei.toyota-industries.com, utilityTIEI@tiei.toyota-industries.com"
+utility_tl_email = "utilityTIEI@tiei.toyota-industries.com"
 send_verifier_alerts = True
 # production_to_email =  "yousuf@tiei.toyota-industries.com"
 # maintainance_to_email =  "yousuf@tiei.toyota-industries.com"

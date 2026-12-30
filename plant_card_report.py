@@ -31,6 +31,7 @@ PLANT_SETTINGS = {
         "server_url_attr": "utility_server_url",
         "default_server_url": "http://10.82.126.73:5082",
         "email_attr": "utility_to_email",
+        "tl_email_attr": "utility_tl_email",
         "location_label": "Plant",
         "equipment_label": "Equipment",
         "excel_filename": "card_status_utility.xlsx",
@@ -835,11 +836,34 @@ def run_plant_report(plant_key, argv=None):
     subject = f"{cfg['title']} Daily TBM Activity Report ({yesterday.strftime('%d-%m-%Y')})"
 
     send_verifier_alerts = getattr(config, "send_verifier_alerts", True)
+    tl_fallback_emails = (
+        parse_recipients(getattr(config, cfg["tl_email_attr"], None))
+        if cfg.get("tl_email_attr")
+        else []
+    )
     verifier_targets = [
         entry
         for entry in verify_queue["per_approver"]
         if entry["items"] and str(entry["user"].get("email") or "").strip()
     ]
+    if tl_fallback_emails:
+        covered_tl_row_ids = {
+            id(r)
+            for entry in verifier_targets
+            for r in entry["items"]
+            if r["role"] == "TL"
+        }
+        fallback_tl_items = [
+            r
+            for r in verify_queue["detail_rows"]
+            if r["role"] == "TL" and id(r) not in covered_tl_row_ids
+        ]
+        if fallback_tl_items:
+            for addr in tl_fallback_emails:
+                verifier_targets.append({
+                    "user": {"name": f"{cfg['title']} TL", "email": addr},
+                    "items": fallback_tl_items,
+                })
 
     if opts["dry_run"] or opts["no_email"]:
         preview_path = f"email_preview_{key.lower()}.html"
